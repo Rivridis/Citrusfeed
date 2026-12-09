@@ -157,7 +157,7 @@ export interface CleanCommunity {
 
 export interface CleanAuthor {
   id: number;
-  /** Clean handle without @domain, e.g. "u/alex" */
+  /** Clean username without @domain or u/ prefix, e.g. "alex" */
   handle: string;
   displayName: string;
   avatar?: string;

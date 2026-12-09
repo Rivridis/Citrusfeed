@@ -24,9 +24,9 @@ describe("Lemmy domain stripping and handles", () => {
     expect(stripDomain("technology")).toBe("technology");
   });
 
-  it("formats Reddit-style c/ and u/ handles without domain clutter", () => {
+  it("formats clean c/ community and username handles without domain clutter", () => {
     expect(formatCommunityHandle("!gaming@lemmy.world")).toBe("c/gaming");
-    expect(formatAuthorHandle("@alex@programming.dev")).toBe("u/alex");
+    expect(formatAuthorHandle("@alex@programming.dev")).toBe("alex");
   });
 
   it("maps curated and non-default communities to collision-safe slugs", () => {
@@ -153,7 +153,7 @@ describe("detectPostMedia and normalizePost", () => {
       },
     });
     expect(normalized.community.handle).toBe("c/photography");
-    expect(normalized.author.handle).toBe("u/shutterbug");
+    expect(normalized.author.handle).toBe("shutterbug");
     expect(normalized.body).toBe("Actual summary text.");
     expect(formatCompactNumber(normalized.score)).toBe("1.4k");
   });

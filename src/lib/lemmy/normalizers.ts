@@ -38,9 +38,9 @@ export function formatCommunityHandle(name: string): string {
   return `c/${stripDomain(name)}`;
 }
 
-/** Clean Reddit-style author handle (never exposes @domain) */
+/** Clean author username (never exposes @domain or u/ prefix) */
 export function formatAuthorHandle(name: string): string {
-  return `u/${stripDomain(name)}`;
+  return stripDomain(name);
 }
 
 /** Maps a Lemmy community to a collision-safe URL slug without exposing @ in the UI */
@@ -275,7 +275,7 @@ export function buildCommentTree(views: RawLemmyCommentView[]): CommentNode[] {
       author: {
         id: creator.id,
         handle: comment.deleted
-          ? "u/deleted"
+          ? "deleted"
           : formatAuthorHandle(creator.name),
         displayName: comment.deleted
           ? "deleted"

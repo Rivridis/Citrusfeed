@@ -67,7 +67,7 @@ describe("PostCard", () => {
     },
     author: {
       id: 7,
-      handle: "u/painter",
+      handle: "painter",
       displayName: "Painter",
     },
     media: {
@@ -76,11 +76,12 @@ describe("PostCard", () => {
     },
   };
 
-  it("renders clean Reddit handles without instance domain clutter and blurs NSFW by default", () => {
+  it("renders clean community and username handles without instance domain clutter and blurs NSFW by default", () => {
     render(<PostCard post={sampleNsfwPost} />);
 
     expect(screen.getByText("c/digitalart")).toBeInTheDocument();
-    expect(screen.getByText(/u\/painter/)).toBeInTheDocument();
+    expect(screen.getByText(/Posted by painter/)).toBeInTheDocument();
+    expect(screen.queryByText(/u\//)).not.toBeInTheDocument();
     expect(screen.queryByText(/@/)).not.toBeInTheDocument();
     expect(screen.getByText("2.5k")).toBeInTheDocument();
 
@@ -109,7 +110,7 @@ describe("CommentItem", () => {
     distinguished: false,
     author: {
       id: 7,
-      handle: "u/painter",
+      handle: "painter",
       displayName: "Painter",
     },
     children: [
@@ -126,7 +127,7 @@ describe("CommentItem", () => {
         distinguished: false,
         author: {
           id: 99,
-          handle: "u/viewer",
+          handle: "viewer",
           displayName: "Viewer",
         },
         children: [],
@@ -142,7 +143,7 @@ describe("CommentItem", () => {
     expect(screen.getByText("Nested reply body")).toBeInTheDocument();
 
     const collapseBtn = screen.getByRole("button", {
-      name: /Collapse thread by u\/painter/i,
+      name: /Collapse thread by painter/i,
     });
     fireEvent.click(collapseBtn);
 

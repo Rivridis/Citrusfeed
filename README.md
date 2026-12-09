@@ -24,6 +24,11 @@
 [![Discord](https://img.shields.io/badge/Discord-Join_Community-5865F2?style=for-the-badge&logo=discord&logoColor=white)](https://discord.gg/eVKE3A3fH9)
 [![Support on Ko-fi](https://img.shields.io/badge/Ko--fi-Support_Citrusfeed-65A30D?style=for-the-badge&logo=kofi&logoColor=white)](https://ko-fi.com/rivridis)
 
+<br />
+<br />
+
+<img src="homescreen.png" alt="Citrusfeed home feed showing Following feed, My Communities sidebar, and Popular Communities" width="900" style="border-radius: 12px;" />
+
 </div>
 
 ---
@@ -35,7 +40,7 @@
 Decentralized networks often overwhelm newcomers with `!community@instance.tld` syntax, server selection screens, and account walls before showing a single post. Citrusfeed strips away that friction:
 
 - **Zero Login Walls** — Opens straight into live public feeds (`Home` / `Popular`, `All`, `Explore`, and topic hubs) on first visit.
-- **Clean Presentation** — Formats communities as `c/Community` and users as `u/User`, keeping federation details neatly tucked inside community info panels.
+- **Clean Presentation** — Formats communities as `c/Community` and authors as clean usernames without `@domain` or `u/` clutter, keeping federation details neatly tucked inside community info panels.
 - **Fresh Citrus Theme** — High-contrast light and dark modes styled with a crisp lime-citrus palette instead of recycled orange clones.
 - **Optional Synced Accounts** — Sign up or sign in to sync subscribed communities and preferences across devices.
 
