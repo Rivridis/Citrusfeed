@@ -1,15 +1,17 @@
 "use client";
 
+import { useQueryClient } from "@tanstack/react-query";
 import {
   ChevronDown,
-  Eye,
-  EyeOff,
+  LogOut,
   Menu,
   Moon,
   PanelLeftClose,
   PanelLeftOpen,
   Search,
+  Sparkles,
   Sun,
+  User,
   X,
 } from "lucide-react";
 import Link from "next/link";
@@ -17,11 +19,12 @@ import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { findTopicBySlug } from "@/config/topics";
 import { useHydrated } from "@/hooks/useHydrated";
-import { cn } from "@/lib/utils";
+import { useAuthStore } from "@/stores/auth";
 import { usePreferencesStore } from "@/stores/preferences";
 
 function getMobileTitle(pathname: string): string {
-  if (pathname === "/") return "Popular";
+  if (pathname === "/") return "Home";
+  if (pathname === "/popular") return "Popular";
   if (pathname === "/all") return "All Feeds";
   if (pathname === "/explore") return "Explore";
   if (pathname === "/communities") return "Communities";
@@ -40,25 +43,28 @@ function getMobileTitle(pathname: string): string {
 }
 
 export function TopBar({ customTitle }: { customTitle?: string }) {
+  const queryClient = useQueryClient();
   const router = useRouter();
   const pathname = usePathname();
   const [query, setQuery] = useState("");
   const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
+  const [userMenuOpen, setUserMenuOpen] = useState(false);
   const desktopInputRef = useRef<HTMLInputElement>(null);
   const mobileInputRef = useRef<HTMLInputElement>(null);
+  const userMenuRef = useRef<HTMLDivElement>(null);
+
+  const { user, openLogin, openSignup, openOnboarding, logout } =
+    useAuthStore();
 
   const hydrated = useHydrated();
   const {
     theme,
     toggleTheme,
-    blurNsfw: storedBlurNsfw,
-    toggleBlurNsfw,
     sidebarCollapsed: storedSidebarCollapsed,
     toggleSidebarCollapsed,
     setMobileDrawerOpen,
   } = usePreferencesStore();
 
-  const blurNsfw = hydrated ? storedBlurNsfw : true;
   const sidebarCollapsed = hydrated ? storedSidebarCollapsed : false;
   const safeTheme = hydrated ? theme : "system";
 
@@ -81,6 +87,20 @@ export function TopBar({ customTitle }: { customTitle?: string }) {
       mobileInputRef.current?.focus();
     }
   }, [mobileSearchOpen]);
+
+  useEffect(() => {
+    if (!userMenuOpen) return;
+    const onDocClick = (e: MouseEvent) => {
+      if (
+        userMenuRef.current &&
+        !userMenuRef.current.contains(e.target as Node)
+      ) {
+        setUserMenuOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", onDocClick);
+    return () => document.removeEventListener("mousedown", onDocClick);
+  }, [userMenuOpen]);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -154,22 +174,12 @@ export function TopBar({ customTitle }: { customTitle?: string }) {
               className="flex items-center gap-2 shrink-0 group"
               aria-label="Citrusfeed Home"
             >
-              <span className="h-8 w-8 rounded-full bg-[var(--accent)] flex items-center justify-center text-white shadow-sm group-hover:scale-105 transition-transform">
-                <svg
-                  viewBox="0 0 24 24"
-                  className="h-5 w-5"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="2.1"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                >
-                  <circle cx="12" cy="12" r="9" />
-                  <path d="M12 3v9l6.4 6.4" />
-                  <path d="M12 12L5.6 18.4" />
-                  <path d="M12 12H3" />
-                </svg>
-              </span>
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src="/logo.jpg"
+                alt="Citrusfeed logo"
+                className="h-8 w-8 rounded-full object-cover shadow-sm ring-1 ring-[var(--border-subtle)] group-hover:scale-105 transition-transform"
+              />
               <span className="hidden lg:inline text-lg font-extrabold tracking-tight text-[var(--text-primary)]">
                 citrusfeed
               </span>
@@ -234,32 +244,6 @@ export function TopBar({ customTitle }: { customTitle?: string }) {
 
             <button
               type="button"
-              onClick={toggleBlurNsfw}
-              aria-label={blurNsfw ? "Unblur NSFW previews" : "Blur NSFW previews"}
-              title={
-                blurNsfw
-                  ? "NSFW blurred (click to show)"
-                  : "NSFW visible (click to blur)"
-              }
-              className={cn(
-                "inline-flex items-center gap-1.5 h-9 px-2.5 rounded-full text-xs font-medium transition-colors",
-                blurNsfw
-                  ? "hover:bg-[var(--bg-hover)] text-[var(--text-secondary)]"
-                  : "bg-rose-500/15 text-rose-500 hover:bg-rose-500/25"
-              )}
-            >
-              {blurNsfw ? (
-                <EyeOff className="h-4 w-4" />
-              ) : (
-                <Eye className="h-4 w-4" />
-              )}
-              <span className="hidden sm:inline">
-                {blurNsfw ? "NSFW Blur" : "NSFW Shown"}
-              </span>
-            </button>
-
-            <button
-              type="button"
               onClick={toggleTheme}
               aria-label="Toggle light/dark theme"
               title={`Theme: ${safeTheme}`}
@@ -268,6 +252,88 @@ export function TopBar({ customTitle }: { customTitle?: string }) {
               <Sun className="h-5 w-5 hidden dark:block" />
               <Moon className="h-5 w-5 block dark:hidden" />
             </button>
+
+            {user ? (
+              <div className="relative ml-1" ref={userMenuRef}>
+                <button
+                  type="button"
+                  onClick={() => setUserMenuOpen((v) => !v)}
+                  className="inline-flex items-center gap-1.5 h-9 pl-2 pr-3 rounded-full bg-[var(--bg-subtle)] hover:bg-[var(--bg-hover)] text-xs font-bold text-[var(--text-primary)] transition-colors cursor-pointer"
+                >
+                  {user.avatar ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img
+                      src={user.avatar}
+                      alt={user.handle}
+                      className="h-5 w-5 rounded-full object-cover"
+                    />
+                  ) : (
+                    <span className="h-5 w-5 rounded-full bg-[var(--accent)] text-white flex items-center justify-center">
+                      <User className="h-3 w-3" />
+                    </span>
+                  )}
+                  <span className="hidden sm:inline max-w-28 truncate">
+                    {user.handle}
+                  </span>
+                  <ChevronDown className="h-3.5 w-3.5 text-[var(--text-secondary)]" />
+                </button>
+
+                {userMenuOpen && (
+                  <div className="absolute right-0 mt-2 w-52 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] shadow-xl py-1.5 z-50 text-xs">
+                    <div className="px-3 py-2 border-b border-[var(--border-subtle)]">
+                      <div className="font-bold text-[var(--text-primary)] truncate">
+                        {user.handle}
+                      </div>
+                      <div className="text-[11px] text-[var(--text-muted)] truncate">
+                        {user.fullHandle}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setUserMenuOpen(false);
+                        openOnboarding();
+                      }}
+                      className="w-full flex items-center gap-2 px-3 py-2 text-left hover:bg-[var(--bg-hover)] text-[var(--text-primary)] font-medium"
+                    >
+                      <Sparkles className="h-3.5 w-3.5 text-[var(--accent)]" />
+                      <span>Customize Interests</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        setUserMenuOpen(false);
+                        await logout();
+                        await queryClient.invalidateQueries({
+                          queryKey: ["feed"],
+                        });
+                      }}
+                      className="w-full flex items-center gap-2 px-3 py-2 text-left hover:bg-[var(--bg-hover)] text-rose-500 font-medium"
+                    >
+                      <LogOut className="h-3.5 w-3.5" />
+                      <span>Log Out</span>
+                    </button>
+                  </div>
+                )}
+              </div>
+            ) : (
+              <div className="flex items-center gap-1.5 ml-1">
+                <button
+                  type="button"
+                  onClick={openLogin}
+                  className="h-9 px-3 sm:px-3.5 rounded-full bg-[var(--bg-subtle)] hover:bg-[var(--bg-hover)] text-[var(--text-primary)] text-xs font-bold transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  Log In
+                </button>
+                <button
+                  type="button"
+                  onClick={openSignup}
+                  className="h-9 px-3 sm:px-3.5 rounded-full bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-xs font-bold transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  Sign Up
+                </button>
+              </div>
+            )}
           </div>
         </div>
       )}

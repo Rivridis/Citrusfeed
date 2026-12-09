@@ -12,9 +12,10 @@
   --text-primary: #0f1a1c;
   --text-secondary: #576f76;
   --text-muted: #7a8d94;
-  --accent: #ff4500;
-  --accent-hover: #e03d00;
-  --accent-soft: rgba(255, 69, 0, 0.12);
+  /* Cool, non-neon citrus green-yellow */
+  --accent: #4d7c0f;
+  --accent-hover: #3f6212;
+  --accent-soft: rgba(101, 163, 13, 0.14);
 }
 
 .dark {
@@ -27,9 +28,9 @@
   --text-primary: #f2f4f5;
   --text-secondary: #9ab0ba;
   --text-muted: #6f8590;
-  --accent: #ff5414;
-  --accent-hover: #ff6b35;
-  --accent-soft: rgba(255, 84, 20, 0.16);
+  --accent: #65a30d;
+  --accent-hover: #4d7c0f;
+  --accent-soft: rgba(132, 204, 22, 0.16);
 }
 
 @theme inline {
@@ -43,7 +44,7 @@ body {
   color: var(--text-primary);
 }
 
-/* Subtle Reddit-style scrollbars */
+/* Subtle scrollbars */
 ::-webkit-scrollbar {
   width: 8px;
   height: 8px;

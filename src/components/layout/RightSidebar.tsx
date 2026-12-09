@@ -33,10 +33,11 @@ export function DefaultRightSidebar() {
           ))}
         </div>
         <Link
-          href="/communities"
+          href="/explore"
+          prefetch={false}
           className="mt-3 block text-center text-xs font-semibold py-2 rounded-full bg-[var(--bg-subtle)] hover:bg-[var(--bg-hover)] text-[var(--text-primary)] transition-colors"
         >
-          See All Communities
+          Explore All Topics &amp; Communities
         </Link>
       </section>
 

@@ -1,9 +1,13 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
+import { OnboardingModal } from "@/components/auth/OnboardingModal";
 import { CommentItem } from "@/components/comments/CommentItem";
 import { MarkdownContent } from "@/components/common/MarkdownContent";
+import { SubscribeButton } from "@/components/community/SubscribeButton";
 import { PostCard } from "@/components/feed/PostCard";
 import type { CommentNode, FeedPost } from "@/lib/lemmy/types";
+import { useAuthStore } from "@/stores/auth";
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({
@@ -147,5 +151,82 @@ describe("MarkdownContent", () => {
     expect(screen.getByText("Intro text")).toBeInTheDocument();
     expect(screen.getByText("Ending Twist")).toBeInTheDocument();
     expect(screen.getByText("Hidden plot reveal")).toBeInTheDocument();
+  });
+});
+
+describe("SubscribeButton & OnboardingModal", () => {
+  it("opens login modal when logged-out user clicks Join", () => {
+    useAuthStore.setState({
+      user: null,
+      subscribedCommunities: [],
+      authModalOpen: false,
+    });
+    const qc = new QueryClient();
+    render(
+      <QueryClientProvider client={qc}>
+        <SubscribeButton
+          community={{
+            id: 1,
+            slug: "games",
+            handle: "c/games",
+            name: "games",
+            title: "Games",
+            nsfw: false,
+            lemmyName: "games@lemmy.world",
+          }}
+        />
+      </QueryClientProvider>
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /Join/i }));
+    expect(useAuthStore.getState().authModalOpen).toBe(true);
+  });
+
+  it("lets user select topics and advance to active communities in OnboardingModal", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue({
+        ok: true,
+        json: async () => ({
+          topics: [
+            {
+              slug: "gaming",
+              title: "Gaming",
+              icon: "gamepad-2",
+              communities: [
+                {
+                  slug: "games",
+                  name: "games",
+                  handle: "c/games",
+                  label: "Games",
+                  lemmyName: "games@lemmy.world",
+                  tagline: "Video games",
+                  subscribers: 52670,
+                  activeWeek: 300,
+                },
+              ],
+            },
+          ],
+        }),
+      })
+    );
+
+    useAuthStore.setState({ onboardingOpen: true, user: null });
+    const qc = new QueryClient();
+    render(
+      <QueryClientProvider client={qc}>
+        <OnboardingModal />
+      </QueryClientProvider>
+    );
+
+    expect(screen.getByText("What are you into?")).toBeInTheDocument();
+    const continueBtn = await screen.findByRole("button", {
+      name: /Continue/i,
+    });
+    fireEvent.click(continueBtn);
+
+    expect(await screen.findByText("c/games")).toBeInTheDocument();
+    expect(screen.getByText("52.7k")).toBeInTheDocument();
+    vi.unstubAllGlobals();
   });
 });

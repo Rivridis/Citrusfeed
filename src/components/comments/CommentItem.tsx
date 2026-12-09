@@ -13,7 +13,7 @@ import { cn } from "@/lib/utils";
 const THREAD_COLORS = [
   "bg-[var(--border-strong)]",
   "bg-sky-500/40",
-  "bg-orange-500/40",
+  "bg-lime-600/40",
   "bg-emerald-500/40",
   "bg-violet-500/40",
   "bg-amber-500/40",

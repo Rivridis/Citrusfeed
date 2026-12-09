@@ -4,8 +4,12 @@ import {
   ChevronDown,
   Compass,
   Flame,
+  Globe,
+  Heart,
+  HelpCircle,
   Home,
-  Sparkles,
+  Info,
+  Plus,
   X,
 } from "lucide-react";
 import Link from "next/link";
@@ -13,22 +17,36 @@ import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
 import { CommunityAvatar } from "@/components/common/CommunityAvatar";
 import { TopicIcon } from "@/components/common/TopicIcon";
-import { FEATURED_COMMUNITIES, TOPIC_CATEGORIES } from "@/config/topics";
+import { TOPIC_CATEGORIES } from "@/config/topics";
 import { useHydrated } from "@/hooks/useHydrated";
 import { cn } from "@/lib/utils";
+import { useAuthStore } from "@/stores/auth";
 import { usePreferencesStore } from "@/stores/preferences";
 
 function SidebarNavContent({ onNavigate }: { onNavigate?: () => void }) {
   const pathname = usePathname();
   const hydrated = useHydrated();
   const [topicsOpen, setTopicsOpen] = useState(true);
-  const [communitiesOpen, setCommunitiesOpen] = useState(true);
+  const [mySubsOpen, setMySubsOpen] = useState(true);
+  const [resourcesOpen, setResourcesOpen] = useState(true);
   const storedRecent = usePreferencesStore((s) => s.recentCommunities);
   const recentCommunities = hydrated ? storedRecent : [];
+  const { user, subscribedCommunities, openOnboarding } = useAuthStore();
 
   const mainLinks = [
-    { href: "/", label: "Home", icon: Home, active: pathname === "/" },
-    { href: "/all", label: "All", icon: Flame, active: pathname === "/all" },
+    {
+      href: "/",
+      label: user ? "Following" : "Home",
+      icon: Home,
+      active: pathname === "/",
+    },
+    {
+      href: "/popular",
+      label: "Popular",
+      icon: Flame,
+      active: pathname === "/popular",
+    },
+    { href: "/all", label: "All", icon: Globe, active: pathname === "/all" },
     {
       href: "/explore",
       label: "Explore",
@@ -47,6 +65,7 @@ function SidebarNavContent({ onNavigate }: { onNavigate?: () => void }) {
             <Link
               key={item.href}
               href={item.href}
+              prefetch={false}
               onClick={onNavigate}
               className={cn(
                 "flex items-center gap-3 px-3 py-2 rounded-lg font-medium transition-colors",
@@ -62,105 +81,85 @@ function SidebarNavContent({ onNavigate }: { onNavigate?: () => void }) {
         })}
       </div>
 
-      <hr className="border-[var(--border-subtle)] mx-2" />
-
-      {/* Topics */}
-      <div>
-        <button
-          type="button"
-          onClick={() => setTopicsOpen((v) => !v)}
-          className="w-full flex items-center justify-between px-3 py-1.5 text-[11px] font-bold uppercase tracking-wider text-[var(--text-muted)] hover:text-[var(--text-primary)]"
-        >
-          <span>Topics</span>
-          <ChevronDown
-            className={cn(
-              "h-3.5 w-3.5 transition-transform",
-              !topicsOpen && "-rotate-90"
-            )}
-          />
-        </button>
-
-        {topicsOpen && (
-          <div className="mt-1 space-y-0.5">
-            {TOPIC_CATEGORIES.map((topic) => {
-              const href = `/t/${topic.slug}`;
-              const active = pathname === href;
-              return (
-                <Link
-                  key={topic.slug}
-                  href={href}
-                  prefetch={false}
-                  onClick={onNavigate}
+      {/* Synced User Communities (shown when signed in) */}
+      {user && (
+        <>
+          <hr className="border-[var(--border-subtle)] mx-2" />
+          <div>
+            <div className="flex items-center justify-between px-3 py-1.5">
+              <button
+                type="button"
+                onClick={() => setMySubsOpen((v) => !v)}
+                className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+              >
+                <span>My Communities</span>
+                <ChevronDown
                   className={cn(
-                    "flex items-center gap-3 px-3 py-2 rounded-lg transition-colors",
-                    active
-                      ? "bg-[var(--accent-soft)] text-[var(--accent)] font-semibold"
-                      : "text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+                    "h-3.5 w-3.5 transition-transform",
+                    !mySubsOpen && "-rotate-90"
                   )}
-                >
-                  <TopicIcon icon={topic.icon} className="h-4 w-4 shrink-0" />
-                  <span className="truncate">{topic.title}</span>
-                </Link>
-              );
-            })}
-          </div>
-        )}
-      </div>
+                />
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onNavigate?.();
+                  openOnboarding();
+                }}
+                aria-label="Add communities"
+                title="Pick topics & communities"
+                className="p-1 rounded-md hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] hover:text-[var(--accent)]"
+              >
+                <Plus className="h-3.5 w-3.5" />
+              </button>
+            </div>
 
-      <hr className="border-[var(--border-subtle)] mx-2" />
-
-      {/* Featured Communities */}
-      <div>
-        <button
-          type="button"
-          onClick={() => setCommunitiesOpen((v) => !v)}
-          className="w-full flex items-center justify-between px-3 py-1.5 text-[11px] font-bold uppercase tracking-wider text-[var(--text-muted)] hover:text-[var(--text-primary)]"
-        >
-          <span>Communities</span>
-          <ChevronDown
-            className={cn(
-              "h-3.5 w-3.5 transition-transform",
-              !communitiesOpen && "-rotate-90"
+            {mySubsOpen && (
+              <div className="mt-1 space-y-0.5">
+                {subscribedCommunities.length === 0 ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onNavigate?.();
+                      openOnboarding();
+                    }}
+                    className="w-full text-left px-3 py-2 rounded-lg text-xs text-[var(--accent)] font-semibold hover:bg-[var(--bg-hover)]"
+                  >
+                    + Pick topics to follow
+                  </button>
+                ) : (
+                  subscribedCommunities.map((c) => {
+                    const href = `/c/${c.slug}`;
+                    return (
+                      <Link
+                        key={c.lemmyName}
+                        href={href}
+                        prefetch={false}
+                        onClick={onNavigate}
+                        className={cn(
+                          "flex items-center gap-2.5 px-3 py-1.5 rounded-lg transition-colors",
+                          pathname === href
+                            ? "bg-[var(--bg-subtle)] text-[var(--text-primary)] font-semibold"
+                            : "text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+                        )}
+                      >
+                        <CommunityAvatar
+                          name={c.name}
+                          icon={c.icon}
+                          size="xs"
+                        />
+                        <span className="truncate">{c.handle}</span>
+                      </Link>
+                    );
+                  })
+                )}
+              </div>
             )}
-          />
-        </button>
-
-        {communitiesOpen && (
-          <div className="mt-1 space-y-0.5">
-            {FEATURED_COMMUNITIES.map((c) => {
-              const href = `/c/${c.slug}`;
-              const active = pathname === href;
-              return (
-                <Link
-                  key={c.slug}
-                  href={href}
-                  prefetch={false}
-                  onClick={onNavigate}
-                  className={cn(
-                    "flex items-center gap-2.5 px-3 py-1.5 rounded-lg transition-colors",
-                    active
-                      ? "bg-[var(--bg-subtle)] text-[var(--text-primary)] font-semibold"
-                      : "text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
-                  )}
-                >
-                  <CommunityAvatar name={c.name} size="xs" />
-                  <span className="truncate">c/{c.name}</span>
-                </Link>
-              );
-            })}
-            <Link
-              href="/communities"
-              onClick={onNavigate}
-              className="flex items-center gap-2.5 px-3 py-1.5 rounded-lg text-xs font-medium text-[var(--accent)] hover:bg-[var(--bg-hover)]"
-            >
-              <Sparkles className="h-3.5 w-3.5" />
-              <span>Browse all communities</span>
-            </Link>
           </div>
-        )}
-      </div>
+        </>
+      )}
 
-      {/* Recently Viewed */}
+      {/* Recently Viewed Communities */}
       {recentCommunities.length > 0 && (
         <>
           <hr className="border-[var(--border-subtle)] mx-2" />
@@ -173,8 +172,14 @@ function SidebarNavContent({ onNavigate }: { onNavigate?: () => void }) {
                 <Link
                   key={c.slug}
                   href={`/c/${c.slug}`}
+                  prefetch={false}
                   onClick={onNavigate}
-                  className="flex items-center gap-2.5 px-3 py-1.5 rounded-lg text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] transition-colors"
+                  className={cn(
+                    "flex items-center gap-2.5 px-3 py-1.5 rounded-lg transition-colors",
+                    pathname === `/c/${c.slug}`
+                      ? "bg-[var(--bg-subtle)] text-[var(--text-primary)] font-semibold"
+                      : "text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+                  )}
                 >
                   <CommunityAvatar
                     name={c.handle.replace(/^c\//, "")}
@@ -188,6 +193,115 @@ function SidebarNavContent({ onNavigate }: { onNavigate?: () => void }) {
           </div>
         </>
       )}
+
+      {/* Topics (shown before login; after login all topics land in Following) */}
+      {!user && (
+        <>
+          <hr className="border-[var(--border-subtle)] mx-2" />
+          <div>
+            <button
+              type="button"
+              onClick={() => setTopicsOpen((v) => !v)}
+              className="w-full flex items-center justify-between px-3 py-1.5 text-[11px] font-bold uppercase tracking-wider text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+            >
+              <span>Topics</span>
+              <ChevronDown
+                className={cn(
+                  "h-3.5 w-3.5 transition-transform",
+                  !topicsOpen && "-rotate-90"
+                )}
+              />
+            </button>
+
+            {topicsOpen && (
+              <div className="mt-1 space-y-0.5">
+                {TOPIC_CATEGORIES.map((topic) => {
+                  const href = `/t/${topic.slug}`;
+                  const active = pathname === href;
+                  return (
+                    <Link
+                      key={topic.slug}
+                      href={href}
+                      prefetch={false}
+                      onClick={onNavigate}
+                      className={cn(
+                        "flex items-center gap-3 px-3 py-2 rounded-lg transition-colors",
+                        active
+                          ? "bg-[var(--accent-soft)] text-[var(--accent)] font-semibold"
+                          : "text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+                      )}
+                    >
+                      <TopicIcon
+                        icon={topic.icon}
+                        className="h-4 w-4 shrink-0"
+                      />
+                      <span className="truncate">{topic.title}</span>
+                    </Link>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </>
+      )}
+
+      <hr className="border-[var(--border-subtle)] mx-2" />
+
+      {/* Resources (Reddit-style footer links) */}
+      <div>
+        <button
+          type="button"
+          onClick={() => setResourcesOpen((v) => !v)}
+          className="w-full flex items-center justify-between px-3 py-1.5 text-[11px] font-bold uppercase tracking-wider text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+        >
+          <span>Resources</span>
+          <ChevronDown
+            className={cn(
+              "h-3.5 w-3.5 transition-transform",
+              !resourcesOpen && "-rotate-90"
+            )}
+          />
+        </button>
+
+        {resourcesOpen && (
+          <div className="mt-1 space-y-0.5">
+            <Link
+              href="/about"
+              prefetch={false}
+              onClick={onNavigate}
+              className={cn(
+                "flex items-center gap-3 px-3 py-2 rounded-lg transition-colors",
+                pathname === "/about"
+                  ? "bg-[var(--bg-subtle)] text-[var(--text-primary)] font-semibold"
+                  : "text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+              )}
+            >
+              <Info className="h-4 w-4 shrink-0" />
+              <span>About Citrusfeed</span>
+            </Link>
+
+            <Link
+              href="/about#donate"
+              prefetch={false}
+              onClick={onNavigate}
+              className="flex items-center gap-3 px-3 py-2 rounded-lg text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] transition-colors"
+            >
+              <Heart className="h-4 w-4 shrink-0 text-rose-500" />
+              <span>Donate</span>
+            </Link>
+
+            <Link
+              href="/about#help"
+              prefetch={false}
+              onClick={onNavigate}
+              className="flex items-center gap-3 px-3 py-2 rounded-lg text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] transition-colors"
+            >
+              <HelpCircle className="h-4 w-4 shrink-0" />
+              <span>Help &amp; FAQ</span>
+            </Link>
+          </div>
+        )}
+      </div>
     </nav>
   );
 }

@@ -1,31 +1,36 @@
 "use client";
 
-import { Compass, Home, LayoutGrid } from "lucide-react";
+import { Compass, Flame, Home } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { cn } from "@/lib/utils";
+import { useAuthStore } from "@/stores/auth";
 
 export function BottomNav() {
   const pathname = usePathname();
+  const user = useAuthStore((s) => s.user);
 
   const tabs = [
     {
       href: "/",
-      label: "Home",
+      label: user ? "Following" : "Home",
       icon: Home,
       active: pathname === "/" || pathname === "/all",
     },
     {
-      href: "/communities",
-      label: "Communities",
-      icon: LayoutGrid,
-      active: pathname === "/communities" || pathname.startsWith("/c/"),
+      href: "/popular",
+      label: "Popular",
+      icon: Flame,
+      active: pathname === "/popular",
     },
     {
       href: "/explore",
       label: "Explore",
       icon: Compass,
-      active: pathname === "/explore" || pathname.startsWith("/t/"),
+      active:
+        pathname === "/explore" ||
+        pathname.startsWith("/t/") ||
+        pathname.startsWith("/c/"),
     },
   ];
 
@@ -40,6 +45,7 @@ export function BottomNav() {
           <Link
             key={tab.href}
             href={tab.href}
+            prefetch={false}
             className={cn(
               "flex flex-col items-center justify-center gap-0.5 flex-1 h-full text-[11px] font-medium transition-colors",
               tab.active

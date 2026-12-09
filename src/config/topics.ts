@@ -23,8 +23,14 @@ export interface TopicCategory {
     | "smile"
     | "globe"
     | "map-pin"
-    | "book-open";
+    | "book-open"
+    | "atom"
+    | "message-circle"
+    | "music"
+    | "utensils";
   accent: string;
+  searchKeywords?: string[];
+  excludeNames?: string[];
   communities: CuratedCommunity[];
 }
 
@@ -166,7 +172,7 @@ export const TOPIC_CATEGORIES: TopicCategory[] = [
     title: "Movies & TV",
     description: "Film reviews, trailers, series discussions, and cinema.",
     icon: "film",
-    accent: "from-amber-500/20 to-orange-500/10 text-amber-500",
+    accent: "from-amber-500/20 to-yellow-500/10 text-amber-600",
     communities: [
       {
         slug: "movies",
@@ -277,7 +283,7 @@ export const TOPIC_CATEGORIES: TopicCategory[] = [
     title: "India & Local",
     description: "Indian news, cricket, cities, culture, and regional stories.",
     icon: "map-pin",
-    accent: "from-orange-500/20 to-amber-500/10 text-orange-500",
+    accent: "from-lime-600/20 to-yellow-500/10 text-lime-700",
     communities: [
       {
         slug: "india",
@@ -346,7 +352,178 @@ export const TOPIC_CATEGORIES: TopicCategory[] = [
       },
     ],
   },
+  {
+    slug: "science-space",
+    title: "Science & Space",
+    description: "Astronomy, physics, biology, climate, and discoveries.",
+    icon: "atom",
+    accent: "from-cyan-500/20 to-blue-500/10 text-cyan-500",
+    searchKeywords: ["science", "space", "physics", "askscience", "astronomy"],
+    excludeNames: ["science_memes"],
+    communities: [
+      {
+        slug: "science",
+        name: "science",
+        label: "Science",
+        lemmyName: "science@lemmy.world",
+        tagline: "Peer-reviewed discoveries and research",
+      },
+      {
+        slug: "askscience",
+        name: "askscience",
+        label: "Ask Science",
+        lemmyName: "askscience@lemmy.world",
+        tagline: "Science questions answered by enthusiasts",
+      },
+      {
+        slug: "space",
+        name: "space",
+        label: "Space",
+        lemmyName: "space@lemmy.ml",
+        tagline: "Rockets, telescopes, and cosmic exploration",
+      },
+    ],
+  },
+  {
+    slug: "ask-stories",
+    title: "Ask & Discussion",
+    description: "Questions, life tips, TIL facts, and interesting threads.",
+    icon: "message-circle",
+    accent: "from-fuchsia-500/20 to-purple-500/10 text-fuchsia-500",
+    searchKeywords: ["asklemmy", "nostupidquestions", "til", "youshouldknow"],
+    excludeNames: ["herpetology"],
+    communities: [
+      {
+        slug: "asklemmy",
+        name: "asklemmy",
+        label: "Ask Lemmy",
+        lemmyName: "asklemmy@lemmy.ml",
+        tagline: "Open questions and lively discussions",
+      },
+      {
+        slug: "nostupidquestions",
+        name: "nostupidquestions",
+        label: "No Stupid Questions",
+        lemmyName: "nostupidquestions@lemmy.world",
+        tagline: "Ask anything without judgement",
+      },
+      {
+        slug: "til",
+        name: "til",
+        label: "Today I Learned",
+        lemmyName: "til@lemmy.world",
+        tagline: "Surprising facts and everyday discoveries",
+      },
+    ],
+  },
+  {
+    slug: "music",
+    title: "Music",
+    description: "New releases, album talk, genres, and live sets.",
+    icon: "music",
+    accent: "from-pink-500/20 to-rose-500/10 text-pink-500",
+    searchKeywords: ["music", "metal", "hiphop", "indiemusic", "electronicmusic"],
+    communities: [
+      {
+        slug: "music",
+        name: "music",
+        label: "Music",
+        lemmyName: "music@lemmy.world",
+        tagline: "Songs, albums, artists, and music news",
+      },
+      {
+        slug: "metal",
+        name: "metal",
+        label: "Metal",
+        lemmyName: "metal@lemmy.world",
+        tagline: "Heavy riffs, albums, and scene updates",
+      },
+    ],
+  },
+  {
+    slug: "food",
+    title: "Food & Cooking",
+    description: "Home recipes, kitchen tips, baking, and comfort food.",
+    icon: "utensils",
+    accent: "from-lime-500/20 to-emerald-500/10 text-lime-600",
+    searchKeywords: ["cooking", "food", "recipes", "baking"],
+    communities: [
+      {
+        slug: "cooking",
+        name: "cooking",
+        label: "Cooking",
+        lemmyName: "cooking@lemmy.world",
+        tagline: "Recipes, techniques, and home meals",
+      },
+      {
+        slug: "foodporn",
+        name: "foodporn",
+        label: "Food Porn",
+        lemmyName: "foodporn@lemmy.world",
+        tagline: "Mouth-watering dishes and plating",
+      },
+    ],
+  },
 ];
+
+export const TOPIC_DISCOVERY_KEYWORDS: Record<
+  string,
+  { keywords: string[]; excludeNames?: string[]; minSubs?: number }
+> = {
+  gaming: {
+    keywords: ["gaming", "games", "pcgaming", "nintendo", "indiegaming"],
+    minSubs: 300,
+  },
+  tech: {
+    keywords: ["technology", "programming", "linux", "privacy", "selfhosted"],
+    minSubs: 300,
+  },
+  "art-photography": {
+    keywords: ["photography", "digitalart", "artshare", "traditional_art", "pics"],
+    excludeNames: ["startrek"],
+    minSubs: 300,
+  },
+  "movies-tv": {
+    keywords: ["movies", "television", "anime", "trailers"],
+    minSubs: 300,
+  },
+  memes: {
+    keywords: ["memes", "programmerhumor", "lemmyshitpost", "shitpost"],
+    minSubs: 300,
+  },
+  "world-news": {
+    keywords: ["worldnews", "news", "politics"],
+    excludeNames: ["science_memes"],
+    minSubs: 300,
+  },
+  "india-local": {
+    keywords: ["india", "cricket", "indianews", "bangalore"],
+    excludeNames: ["indiana", "hotindianactresses", "indiangirls"],
+    minSubs: 100,
+  },
+  books: {
+    keywords: ["books", "fantasy", "scifi", "comicbooks", "fiction"],
+    minSubs: 200,
+  },
+  "science-space": {
+    keywords: ["science", "space", "askscience", "physics", "astronomy"],
+    excludeNames: ["science_memes"],
+    minSubs: 300,
+  },
+  "ask-stories": {
+    keywords: ["asklemmy", "nostupidquestions", "til", "youshouldknow", "showerthoughts"],
+    excludeNames: ["herpetology"],
+    minSubs: 300,
+  },
+  music: {
+    keywords: ["music", "metal", "hiphop", "alternativenation"],
+    minSubs: 200,
+  },
+  food: {
+    keywords: ["cooking", "food", "foodporn", "recipes", "baking"],
+    minSubs: 200,
+  },
+};
 
 export const FEATURED_COMMUNITIES: CuratedCommunity[] = [
   TOPIC_CATEGORIES[0].communities[0], // games

@@ -9,6 +9,7 @@ import { formatCompactNumber } from "@/lib/lemmy/normalizers";
 import type { CleanCommunity } from "@/lib/lemmy/types";
 import { cn } from "@/lib/utils";
 import { usePreferencesStore } from "@/stores/preferences";
+import { SubscribeButton } from "./SubscribeButton";
 
 export function CommunityInfoPanel({
   community,
@@ -85,14 +86,32 @@ export function CommunityInfoPanel({
           </p>
         )}
 
-        {showVisitButton && (
-          <Link
-            href={`/c/${community.slug}`}
-            className="flex items-center justify-center gap-1.5 w-full py-2 rounded-full bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-xs font-bold transition-colors"
-          >
-            <Users className="h-3.5 w-3.5" />
-            View Community
-          </Link>
+        {showVisitButton ? (
+          <div className="flex items-center gap-2">
+            <SubscribeButton
+              community={{
+                ...community,
+                lemmyName: community.sourceAddress.replace(/^!/, ""),
+              }}
+              className="flex-1"
+            />
+            <Link
+              href={`/c/${community.slug}`}
+              prefetch={false}
+              className="flex-1 flex items-center justify-center gap-1.5 h-8 rounded-full bg-[var(--bg-subtle)] hover:bg-[var(--bg-hover)] text-[var(--text-primary)] text-xs font-bold transition-colors"
+            >
+              <Users className="h-3.5 w-3.5" />
+              Open
+            </Link>
+          </div>
+        ) : (
+          <SubscribeButton
+            community={{
+              ...community,
+              lemmyName: community.sourceAddress.replace(/^!/, ""),
+            }}
+            className="w-full"
+          />
         )}
 
         {/* Quiet disclosure for underlying source address */}

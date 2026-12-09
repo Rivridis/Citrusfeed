@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { getSession } from "@/lib/auth/session";
 import {
   getCommunityDetail,
   getFeedPosts,
@@ -49,15 +50,25 @@ export async function GET(
   try {
     switch (route) {
       case "posts": {
+        const listingParam = sp.get("listing");
         const listing: FeedListing =
-          sp.get("listing") === "All" ? "All" : "Popular";
+          listingParam === "All"
+            ? "All"
+            : listingParam === "Subscribed"
+              ? "Subscribed"
+              : "Popular";
+        const session =
+          listing === "Subscribed" ? await getSession() : null;
         const data = await getFeedPosts({
-          listing,
+          listing: listing === "Subscribed" && !session ? "Popular" : listing,
           sort: parseFeedSort(sp.get("sort")),
           topPeriod: parseTopPeriod(sp.get("topPeriod")),
           communitySlug: sp.get("community") ?? undefined,
           pageCursor: sp.get("cursor") ?? undefined,
           limit: Math.min(30, Number(sp.get("limit") ?? 20) || 20),
+          auth: session
+            ? { jwt: session.jwt, instanceHost: session.instanceHost }
+            : undefined,
         });
         return NextResponse.json(data);
       }

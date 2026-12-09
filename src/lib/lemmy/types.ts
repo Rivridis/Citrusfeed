@@ -1,7 +1,7 @@
 export type FeedSort = "Hot" | "Top" | "New";
 export type TopPeriod = "TopDay" | "TopWeek" | "TopMonth" | "TopAll";
 export type CommentSort = "Top" | "Hot" | "New" | "Old";
-export type FeedListing = "Popular" | "All";
+export type FeedListing = "Popular" | "All" | "Subscribed";
 
 export interface RawLemmyCommunity {
   id: number;

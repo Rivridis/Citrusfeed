@@ -2,6 +2,16 @@
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
+import { AuthModal } from "@/components/auth/AuthModal";
+import { OnboardingModal } from "@/components/auth/OnboardingModal";
+import type {
+  PublicUserProfile,
+  SubscribedCommunitySummary,
+} from "@/lib/lemmy/auth-api";
+import {
+  syncPendingSubscriptionsIfAny,
+  useAuthStore,
+} from "@/stores/auth";
 import { usePreferencesStore } from "@/stores/preferences";
 
 export function AppProviders({ children }: { children: React.ReactNode }) {
@@ -43,7 +53,42 @@ export function AppProviders({ children }: { children: React.ReactNode }) {
     return () => mq.removeEventListener("change", handler);
   }, [theme]);
 
+  useEffect(() => {
+    let active = true;
+    fetch("/api/lemmy/auth/me")
+      .then((res) => (res.ok ? res.json() : null))
+      .then(
+        async (
+          data: {
+            user: PublicUserProfile | null;
+            subscribedCommunities: SubscribedCommunitySummary[];
+          } | null
+        ) => {
+          if (!active) return;
+          if (data?.user) {
+            useAuthStore
+              .getState()
+              .setSessionData(data.user, data.subscribedCommunities ?? []);
+            await syncPendingSubscriptionsIfAny();
+          } else {
+            useAuthStore.getState().setSessionData(null, []);
+          }
+        }
+      )
+      .catch(() => {
+        if (active) useAuthStore.getState().setInitialized(true);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, []);
+
   return (
-    <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+    <QueryClientProvider client={queryClient}>
+      {children}
+      <AuthModal />
+      <OnboardingModal />
+    </QueryClientProvider>
   );
 }

@@ -21,6 +21,9 @@ export const metadata: Metadata = {
   },
   description:
     "Browse trending posts, communities, and discussions with zero sign-up walls.",
+  icons: {
+    icon: "/logo.jpg",
+  },
 };
 
 const THEME_INIT_SCRIPT = `(function(){try{var raw=localStorage.getItem('citrusfeed-preferences');var theme='system';if(raw){var parsed=JSON.parse(raw);if(parsed&&parsed.state&&parsed.state.theme)theme=parsed.state.theme;}var dark=theme==='dark'||(theme==='system'&&window.matchMedia('(prefers-color-scheme: dark)').matches);document.documentElement.classList.toggle('dark',dark);}catch(e){}})();`;

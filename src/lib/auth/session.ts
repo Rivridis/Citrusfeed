@@ -88,3 +88,64 @@ export async function clearSessionCookie(): Promise<void> {
   const cookieStore = await cookies();
   cookieStore.delete(SESSION_COOKIE_NAME);
 }
+
+interface PendingSelectionPayload {
+  purpose: "account-select";
+  jwt: string;
+  instanceHost: string;
+  username: string;
+  userId: number;
+  avatar?: string;
+  expiresAt: number;
+}
+
+export function encryptPendingSelection(
+  data: Omit<AuthSession, "expiresAt">
+): string {
+  const payload: PendingSelectionPayload = {
+    purpose: "account-select",
+    ...data,
+    expiresAt: Date.now() + 5 * 60 * 1000,
+  };
+  const key = getEncryptionKey();
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv("aes-256-gcm", key, iv);
+  const plaintext = Buffer.from(JSON.stringify(payload), "utf8");
+  const encrypted = Buffer.concat([cipher.update(plaintext), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  return Buffer.concat([iv, tag, encrypted]).toString("base64url");
+}
+
+export function decryptPendingSelection(
+  token: string
+): Omit<AuthSession, "expiresAt"> | null {
+  try {
+    const raw = Buffer.from(token, "base64url");
+    if (raw.length < 29) return null;
+    const iv = raw.subarray(0, 12);
+    const tag = raw.subarray(12, 28);
+    const ciphertext = raw.subarray(28);
+    const key = getEncryptionKey();
+    const decipher = crypto.createDecipheriv("aes-256-gcm", key, iv);
+    decipher.setAuthTag(tag);
+    const decrypted = Buffer.concat([
+      decipher.update(ciphertext),
+      decipher.final(),
+    ]);
+    const parsed = JSON.parse(
+      decrypted.toString("utf8")
+    ) as PendingSelectionPayload;
+    if (parsed.purpose !== "account-select") return null;
+    if (!parsed.jwt || !parsed.instanceHost || !parsed.username) return null;
+    if (!parsed.expiresAt || parsed.expiresAt < Date.now()) return null;
+    return {
+      jwt: parsed.jwt,
+      instanceHost: parsed.instanceHost,
+      username: parsed.username,
+      userId: parsed.userId,
+      avatar: parsed.avatar,
+    };
+  } catch {
+    return null;
+  }
+}

@@ -1,4 +1,8 @@
-import { findTopicBySlug } from "@/config/topics";
+import {
+  TOPIC_CATEGORIES,
+  TOPIC_DISCOVERY_KEYWORDS,
+  findTopicBySlug,
+} from "@/config/topics";
 import {
   buildCommentTree,
   dedupeCommunitiesByName,
@@ -114,6 +118,7 @@ export async function getFeedPosts(options: {
   communitySlug?: string;
   pageCursor?: string;
   limit?: number;
+  auth?: { jwt: string; instanceHost: string };
 }): Promise<FeedPage> {
   const {
     listing = "Popular",
@@ -122,16 +127,54 @@ export async function getFeedPosts(options: {
     communitySlug,
     pageCursor,
     limit = 20,
+    auth,
   } = options;
 
   const communityName = communitySlug
     ? resolveCommunityParam(communitySlug)
     : undefined;
 
+  if (listing === "Subscribed" && auth && !communityName) {
+    const url = new URL(`https://${auth.instanceHost}/api/v3/post/list`);
+    url.searchParams.set("type_", "Subscribed");
+    url.searchParams.set("sort", resolveLemmySort(sort, topPeriod));
+    url.searchParams.set("show_nsfw", "true");
+    if (pageCursor) url.searchParams.set("page_cursor", pageCursor);
+    url.searchParams.set("limit", String(limit));
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 10_000);
+    try {
+      const res = await fetch(url.toString(), {
+        method: "GET",
+        headers: {
+          Accept: "application/json",
+          Authorization: `Bearer ${auth.jwt}`,
+          "User-Agent": "Citrusfeed/1.0 (Lemmy Web Client)",
+        },
+        signal: controller.signal,
+        cache: "no-store",
+      });
+      if (!res.ok) {
+        throw new Error(`Upstream API returned ${res.status}`);
+      }
+      const data = (await res.json()) as RawPostListResponse;
+      return {
+        posts: (data.posts ?? [])
+          .filter((p) => !p.post.removed && !p.post.deleted)
+          .map(normalizePost),
+        nextPage: data.next_page,
+      };
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   const data = await fetchLemmy<RawPostListResponse>("post/list", {
     type_: communityName ? "All" : listing === "Popular" ? "Local" : "All",
     sort: resolveLemmySort(sort, topPeriod),
     community_name: communityName,
+    show_nsfw: "true",
     page_cursor: pageCursor,
     limit,
   });
@@ -212,6 +255,7 @@ export async function getTopicFeed(options: {
         type_: "All",
         sort: resolveLemmySort(sort, topPeriod),
         community_name: c.lemmyName,
+        show_nsfw: "true",
         page_cursor: prevCursors?.[c.lemmyName] ?? undefined,
         limit: 8,
       });
@@ -302,9 +346,10 @@ interface RawListCommunitiesResponse {
 export async function getPopularCommunities(
   limit = 12
 ): Promise<CleanCommunity[]> {
+  const fetchLimit = Math.min(50, Math.max(limit * 2, 30));
   const res = await fetchLemmy<RawListCommunitiesResponse>(
     "community/list",
-    { type_: "All", sort: "TopWeek", limit: Math.max(limit * 3, 30) },
+    { type_: "All", sort: "TopWeek", limit: fetchLimit },
     120
   );
   const normalized = (res.communities ?? [])
@@ -312,6 +357,143 @@ export async function getPopularCommunities(
     .map(normalizeCommunity);
 
   return dedupeCommunitiesByName(normalized).slice(0, limit);
+}
+
+export interface OnboardingCommunityItem {
+  slug: string;
+  name: string;
+  handle: string;
+  label: string;
+  lemmyName: string;
+  tagline: string;
+  subscribers: number;
+  activeWeek: number;
+  icon?: string;
+}
+
+export interface OnboardingTopicGroup {
+  slug: string;
+  title: string;
+  icon: string;
+  communities: OnboardingCommunityItem[];
+}
+
+export async function getOnboardingCommunities(
+  topicSlugs?: string[]
+): Promise<OnboardingTopicGroup[]> {
+  const targetTopics =
+    topicSlugs && topicSlugs.length > 0
+      ? TOPIC_CATEGORIES.filter((t) => topicSlugs.includes(t.slug))
+      : TOPIC_CATEGORIES;
+
+  const groups = await Promise.all(
+    targetTopics.map(async (topic) => {
+      const discovery = TOPIC_DISCOVERY_KEYWORDS[topic.slug] ?? {
+        keywords: [topic.slug],
+      };
+      const excludeSet = new Set(
+        (discovery.excludeNames ?? []).map((n) => n.toLowerCase())
+      );
+      const minSubs = discovery.minSubs ?? 200;
+
+      // Query live active + top communities across all keywords for this topic in parallel
+      const searchPromises = discovery.keywords.map((kw) =>
+        fetchLemmy<RawSearchResponse>(
+          "search",
+          {
+            q: kw,
+            type_: "Communities",
+            sort: "TopAll",
+            limit: 15,
+          },
+          300
+        )
+      );
+
+      const searchResults = await Promise.allSettled(searchPromises);
+      const discovered = new Map<string, CleanCommunity>();
+
+      for (const r of searchResults) {
+        if (r.status !== "fulfilled") continue;
+        for (const raw of r.value.communities ?? []) {
+          if (
+            raw.community.nsfw ||
+            raw.community.removed ||
+            raw.community.deleted
+          ) {
+            continue;
+          }
+          const norm = normalizeCommunity(raw);
+          const nameKey = norm.name.toLowerCase();
+          if (excludeSet.has(nameKey)) continue;
+          if (norm.subscribers < minSubs) continue;
+          if ((norm.activeWeek ?? 0) < 1 && norm.postsCount < 20) continue;
+
+          const existing = discovered.get(nameKey);
+          if (!existing || norm.subscribers > existing.subscribers) {
+            discovered.set(nameKey, norm);
+          }
+        }
+      }
+
+      // Ensure curated communities for the topic are also enriched if missing from keyword hits
+      const itemsByKey = new Map<string, OnboardingCommunityItem>();
+
+      for (const norm of discovered.values()) {
+        const cleanDesc = norm.description
+          ?.replace(/[#*_`>\[\]]/g, "")
+          .replace(/\s+/g, " ")
+          .trim()
+          .slice(0, 95);
+
+        itemsByKey.set(norm.name.toLowerCase(), {
+          slug: norm.slug,
+          name: norm.name,
+          handle: norm.handle,
+          label: norm.title,
+          lemmyName: norm.sourceAddress.replace(/^!/, ""),
+          tagline: cleanDesc || norm.title,
+          subscribers: norm.subscribers,
+          activeWeek: norm.activeWeek ?? 0,
+          icon: norm.icon,
+        });
+      }
+
+      for (const seed of topic.communities) {
+        const key = seed.name.toLowerCase();
+        if (!itemsByKey.has(key)) {
+          itemsByKey.set(key, {
+            slug: seed.slug,
+            name: seed.name,
+            handle: `c/${seed.name}`,
+            label: seed.label,
+            lemmyName: seed.lemmyName,
+            tagline: seed.tagline,
+            subscribers: 1000,
+            activeWeek: 10,
+          });
+        }
+      }
+
+      const items = Array.from(itemsByKey.values())
+        .sort(
+          (a, b) =>
+            b.activeWeek * 15 +
+            b.subscribers -
+            (a.activeWeek * 15 + a.subscribers)
+        )
+        .slice(0, 12);
+
+      return {
+        slug: topic.slug,
+        title: topic.title,
+        icon: topic.icon,
+        communities: items,
+      };
+    })
+  );
+
+  return groups;
 }
 
 interface RawSearchResponse {
@@ -335,6 +517,7 @@ export async function searchAll(options: {
       q,
       type_: "All",
       sort: resolveLemmySort(options.sort ?? "Top", options.topPeriod ?? "TopAll"),
+      show_nsfw: "true",
       page: options.page ?? 1,
       limit: options.limit ?? 30,
     },

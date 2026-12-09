@@ -7,6 +7,7 @@ import type { CleanCommunity, FeedPage } from "@/lib/lemmy/types";
 import { cn } from "@/lib/utils";
 import { PostFeed } from "@/components/feed/PostFeed";
 import { CommunityInfoPanel } from "./CommunityInfoPanel";
+import { SubscribeButton } from "./SubscribeButton";
 
 export function CommunityView({
   community,
@@ -22,7 +23,7 @@ export function CommunityView({
       {/* Community Header */}
       <div className="bg-[var(--bg-surface)] lg:rounded-xl border-b lg:border border-[var(--border-subtle)] overflow-hidden lg:mb-3">
         {/* Banner */}
-        <div className="h-24 sm:h-32 bg-gradient-to-r from-[var(--accent)]/85 via-orange-500/70 to-amber-500/75 relative">
+        <div className="h-24 sm:h-32 bg-gradient-to-r from-[var(--accent)]/85 via-lime-600/70 to-yellow-500/65 relative">
           {community.banner && (
             // eslint-disable-next-line @next/next/no-img-element
             <img
@@ -56,6 +57,14 @@ export function CommunityView({
                 {community.handle} · {formatCompactNumber(community.subscribers)}{" "}
                 members
               </p>
+            </div>
+            <div className="pt-7 sm:pt-9 shrink-0">
+              <SubscribeButton
+                community={{
+                  ...community,
+                  lemmyName: community.sourceAddress.replace(/^!/, ""),
+                }}
+              />
             </div>
           </div>
 

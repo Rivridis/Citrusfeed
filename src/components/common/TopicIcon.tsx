@@ -1,12 +1,16 @@
 import {
+  Atom,
   BookOpen,
   Cpu,
   Film,
   Gamepad2,
   Globe,
   MapPin,
+  MessageCircle,
+  Music,
   Palette,
   Smile,
+  Utensils,
 } from "lucide-react";
 import type { TopicCategory } from "@/config/topics";
 
@@ -34,5 +38,13 @@ export function TopicIcon({
       return <MapPin className={className} />;
     case "book-open":
       return <BookOpen className={className} />;
+    case "atom":
+      return <Atom className={className} />;
+    case "message-circle":
+      return <MessageCircle className={className} />;
+    case "music":
+      return <Music className={className} />;
+    case "utensils":
+      return <Utensils className={className} />;
   }
 }

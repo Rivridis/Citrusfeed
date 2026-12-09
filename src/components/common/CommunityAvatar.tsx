@@ -4,7 +4,7 @@ import { useState } from "react";
 import { cn } from "@/lib/utils";
 
 const PALETTE = [
-  "bg-orange-500",
+  "bg-lime-700",
   "bg-sky-600",
   "bg-emerald-600",
   "bg-violet-600",
