@@ -4,7 +4,7 @@
 
 # Citrusfeed
 
-**A fast, consumer-friendly web client for Lemmy — familiar discussions without the decentralized jargon.**
+**A fast, consumer-friendly web client for Lemmy, familiar discussions without the decentralized jargon.**
 
 <p>
   <a href="#-features">Features</a> •
