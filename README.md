@@ -11,7 +11,9 @@
   <a href="#-tech-stack">Tech Stack</a> •
   <a href="#-architecture">Architecture</a> •
   <a href="#-getting-started">Getting Started</a> •
-  <a href="#-roadmap--support">Roadmap &amp; Support</a>
+  <a href="#-roadmap--support">Roadmap &amp; Support</a> •
+  <a href="https://discord.gg/eVKE3A3fH9">Discord</a> •
+  <a href="https://github.com/Rivridis/Citrusfeed">GitHub</a>
 </p>
 
 ![Next.js](https://img.shields.io/badge/Next.js-16.5.1-000000?style=for-the-badge&logo=nextdotjs&logoColor=white)
@@ -19,6 +21,7 @@
 ![TypeScript](https://img.shields.io/badge/TypeScript-5-3178C6?style=for-the-badge&logo=typescript&logoColor=white)
 ![Tailwind CSS](https://img.shields.io/badge/Tailwind_CSS-v4-38B2AC?style=for-the-badge&logo=tailwindcss&logoColor=white)
 ![Vitest](https://img.shields.io/badge/Vitest-3.2-6E9F18?style=for-the-badge&logo=vitest&logoColor=white)
+[![Discord](https://img.shields.io/badge/Discord-Join_Community-5865F2?style=for-the-badge&logo=discord&logoColor=white)](https://discord.gg/eVKE3A3fH9)
 [![Support on Ko-fi](https://img.shields.io/badge/Ko--fi-Support_Citrusfeed-65A30D?style=for-the-badge&logo=kofi&logoColor=white)](https://ko-fi.com/rivridis)
 
 </div>
@@ -158,16 +161,27 @@ Citrusfeed runs out of the box with sensible defaults. For production deployment
 
 ## 🗺️ Roadmap & Support
 
-Citrusfeed is completely ad-free and tracker-free. Community support on [Ko-fi](https://ko-fi.com/rivridis) directly funds infrastructure and upcoming milestones (also listed in `/about`):
+Citrusfeed is completely ad-free with zero paywalls. Community support on [Ko-fi](https://ko-fi.com/rivridis) directly funds custom server hosting, unified accounts, and **upcoming Mastodon integration** (also visible in `/about#donate`):
 
 1. **Proper Custom Domain** — Dedicated domain, SSL, and DNS setup.
 2. **Hosting a Custom Server** — Dedicated high-speed community server with instant signups while staying connected to public communities.
-3. **Unified Single-Account Login** — One login across Citrusfeed and future companion apps across devices.
-4. **Fast Media Caching & Reliability** — Dedicated media proxying, feed caching, and uptime monitoring.
-5. **Ad-Free Future & Full Interactions** — Expanding into voting, commenting, post creation, and mobile polish without ads.
+3. **Unified Single-Account Login** — One login across Citrusfeed and our upcoming Mastodon integration without juggling separate accounts.
+4. **Future Mastodon Integration** — Seamless Mastodon support (timelines, profiles, and cross-Fediverse discovery via a dedicated companion experience or integrated view) alongside Lemmy.
+5. **Fast Media Caching & Reliability** — Dedicated media proxying, feed caching, and uptime monitoring.
+6. **Ad-Free Future & Full Interactions** — Expanding into voting, commenting, post creation, and mobile polish without ads.
+
+## 💬 Community & Links
+
+- **Discord**: [Join the Citrusfeed Discord](https://discord.gg/eVKE3A3fH9)
+- **GitHub**: [Rivridis/Citrusfeed](https://github.com/Rivridis/Citrusfeed)
+- **Donate**: [Ko-fi](https://ko-fi.com/rivridis)
 
 <div align="center">
   <br />
+  <a href="https://discord.gg/eVKE3A3fH9">
+    <img src="https://img.shields.io/badge/Discord-Join_Our_Server-5865F2?style=for-the-badge&logo=discord&logoColor=white" alt="Join Citrusfeed Discord" />
+  </a>
+  &nbsp;
   <a href="https://ko-fi.com/rivridis">
     <img src="https://img.shields.io/badge/Buy_Me_a_Coffee_on_Ko--fi-Support_the_Project-65A30D?style=for-the-badge&logo=kofi&logoColor=white" alt="Support Citrusfeed on Ko-fi" />
   </a>

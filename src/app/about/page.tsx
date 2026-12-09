@@ -6,13 +6,20 @@ import {
   HelpCircle,
   Info,
   KeyRound,
+  Layers,
   Server,
   ShieldCheck,
   Sparkles,
   Zap,
 } from "lucide-react";
 import Link from "next/link";
+import { DiscordIcon, GitHubIcon } from "@/components/common/BrandIcons";
 import { AppShell } from "@/components/layout/AppShell";
+import {
+  DEFAULT_DONATE_URL,
+  DISCORD_URL,
+  GITHUB_URL,
+} from "@/config/links";
 
 export const metadata: Metadata = {
   title: "About & Resources",
@@ -37,18 +44,25 @@ const DONATION_STEPS = [
     step: "Step 3",
     title: "Unified Single-Account Login",
     description:
-      "Building a unified account system so one login works seamlessly across Citrusfeed and future companion apps (like Mastodon) across all your devices.",
+      "Building a unified single-account system so one login works across Citrusfeed and our upcoming Mastodon integration without juggling separate accounts.",
     icon: KeyRound,
   },
   {
     step: "Step 4",
+    title: "Future Mastodon Integration",
+    description:
+      "Adding seamless Mastodon support (timelines, profiles, and cross-Fediverse discovery via a dedicated companion experience or integrated view) alongside Lemmy.",
+    icon: Layers,
+  },
+  {
+    step: "Step 5",
     title: "Fast Media Caching & Reliability",
     description:
       "Funding dedicated media proxying, feed caching, and uptime monitoring so images, videos, and threads stay snappy during traffic spikes.",
     icon: Zap,
   },
   {
-    step: "Step 5",
+    step: "Step 6",
     title: "Ad-Free Future & Full Interactions",
     description:
       "Keeping Citrusfeed 100% ad-free and tracker-free while expanding into voting, commenting, post creation, and mobile polish.",
@@ -58,12 +72,12 @@ const DONATION_STEPS = [
 
 export default function AboutPage() {
   const donateUrl =
-    process.env.NEXT_PUBLIC_DONATE_URL?.trim() || "https://ko-fi.com/rivridis";
+    process.env.NEXT_PUBLIC_DONATE_URL?.trim() || DEFAULT_DONATE_URL;
 
   return (
     <AppShell mobileTitle="Resources">
       <div className="px-3.5 py-4 lg:p-0 space-y-4">
-        <section className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 space-y-2">
+        <section className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 space-y-3">
           <div className="flex items-center gap-2 text-[var(--accent)] font-bold text-sm">
             <Info className="h-4 w-4" />
             <span>About Citrusfeed</span>
@@ -77,6 +91,28 @@ export default function AboutPage() {
             discussions, and sync your favorite communities across devices
             without decentralized jargon.
           </p>
+          <div className="pt-1 flex items-center flex-wrap gap-2.5">
+            <a
+              href={DISCORD_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-2 px-4 h-9 rounded-full bg-[#5865F2] hover:bg-[#4752C4] text-white text-xs font-bold transition-colors"
+            >
+              <DiscordIcon className="h-4 w-4" />
+              <span>Join Discord</span>
+              <ExternalLink className="h-3 w-3 opacity-80" />
+            </a>
+            <a
+              href={GITHUB_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-2 px-4 h-9 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-subtle)] hover:bg-[var(--bg-hover)] text-[var(--text-primary)] text-xs font-bold transition-colors"
+            >
+              <GitHubIcon className="h-4 w-4" />
+              <span>GitHub Repo</span>
+              <ExternalLink className="h-3 w-3 text-[var(--text-muted)]" />
+            </a>
+          </div>
         </section>
 
         <section
@@ -91,8 +127,8 @@ export default function AboutPage() {
               </div>
               <p className="text-sm text-[var(--text-secondary)] mt-1 leading-relaxed">
                 Citrusfeed is completely ad-free with zero paywalls. Every
-                contribution directly funds infrastructure and roadmap
-                milestones below.
+                contribution directly funds custom server hosting, unified
+                accounts, and upcoming Mastodon integration milestones below.
               </p>
             </div>
             <a

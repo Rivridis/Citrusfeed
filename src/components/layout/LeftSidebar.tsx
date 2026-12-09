@@ -3,6 +3,7 @@
 import {
   ChevronDown,
   Compass,
+  ExternalLink,
   Flame,
   Globe,
   Heart,
@@ -15,8 +16,10 @@ import {
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
+import { DiscordIcon, GitHubIcon } from "@/components/common/BrandIcons";
 import { CommunityAvatar } from "@/components/common/CommunityAvatar";
 import { TopicIcon } from "@/components/common/TopicIcon";
+import { DISCORD_URL, GITHUB_URL } from "@/config/links";
 import { TOPIC_CATEGORIES } from "@/config/topics";
 import { useHydrated } from "@/hooks/useHydrated";
 import { cn } from "@/lib/utils";
@@ -299,6 +302,34 @@ function SidebarNavContent({ onNavigate }: { onNavigate?: () => void }) {
               <HelpCircle className="h-4 w-4 shrink-0" />
               <span>Help &amp; FAQ</span>
             </Link>
+
+            <a
+              href={DISCORD_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={onNavigate}
+              className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] transition-colors"
+            >
+              <span className="flex items-center gap-3 min-w-0">
+                <DiscordIcon className="h-4 w-4 shrink-0 text-[#5865F2]" />
+                <span>Discord</span>
+              </span>
+              <ExternalLink className="h-3 w-3 shrink-0 text-[var(--text-muted)]" />
+            </a>
+
+            <a
+              href={GITHUB_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={onNavigate}
+              className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] transition-colors"
+            >
+              <span className="flex items-center gap-3 min-w-0">
+                <GitHubIcon className="h-4 w-4 shrink-0" />
+                <span>GitHub</span>
+              </span>
+              <ExternalLink className="h-3 w-3 shrink-0 text-[var(--text-muted)]" />
+            </a>
           </div>
         )}
       </div>
