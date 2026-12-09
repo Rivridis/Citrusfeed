@@ -19,6 +19,8 @@ export interface PublicUserProfile {
   avatar?: string;
   instanceHost: string;
   fullHandle: string;
+  showNsfw?: boolean;
+  blurNsfw?: boolean;
 }
 
 export interface SubscribedCommunitySummary {
@@ -175,6 +177,10 @@ interface RawSiteResponse {
   };
   my_user?: {
     local_user_view: {
+      local_user?: {
+        show_nsfw?: boolean;
+        blur_nsfw?: boolean;
+      };
       person: RawLemmyPerson;
     };
     follows?: Array<{
@@ -267,6 +273,7 @@ export async function fetchAuthenticatedUserSite(
   }
 
   const person = res.data.my_user.local_user_view.person;
+  const localUser = res.data.my_user.local_user_view.local_user;
   const cleanName = stripDomain(person.name);
 
   const subscribedCommunities: SubscribedCommunitySummary[] = (
@@ -296,9 +303,46 @@ export async function fetchAuthenticatedUserSite(
       avatar: person.avatar,
       instanceHost,
       fullHandle: `${cleanName}@${instanceHost}`,
+      showNsfw: localUser?.show_nsfw ?? true,
+      blurNsfw: localUser?.blur_nsfw ?? true,
     },
     subscribedCommunities,
   };
+}
+
+export async function updateUserNsfwSettings(params: {
+  instanceHost: string;
+  jwt: string;
+  showNsfw?: boolean;
+  blurNsfw?: boolean;
+}): Promise<{
+  user: PublicUserProfile;
+  subscribedCommunities: SubscribedCommunitySummary[];
+}> {
+  const res = await lemmyJsonFetch<Record<string, unknown>>(
+    params.instanceHost,
+    "user/save_user_settings",
+    {
+      method: "PUT",
+      headers: { Authorization: `Bearer ${params.jwt}` },
+      body: JSON.stringify({
+        ...(params.showNsfw !== undefined ? { show_nsfw: params.showNsfw } : {}),
+        ...(params.blurNsfw !== undefined ? { blur_nsfw: params.blurNsfw } : {}),
+      }),
+    }
+  );
+
+  if (!res.ok) {
+    throw new Error(
+      friendlyLemmyError(
+        res.data.error ?? "",
+        "Could not save NSFW preference.",
+        res.data.message
+      )
+    );
+  }
+
+  return fetchAuthenticatedUserSite(params.instanceHost, params.jwt);
 }
 
 export async function loginToInstance(params: {

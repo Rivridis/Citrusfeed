@@ -125,11 +125,17 @@ export async function GET(
       case "search": {
         const query = sp.get("q") ?? "";
         const page = Math.max(1, Number(sp.get("page") ?? 1) || 1);
+        const includeNsfw = sp.get("nsfw") !== "0";
+        const session = await getSession();
         const data = await searchAll({
           query,
           sort: parseFeedSort(sp.get("sort")),
           topPeriod: parseTopPeriod(sp.get("topPeriod")),
           page,
+          includeNsfw,
+          auth: session
+            ? { jwt: session.jwt, instanceHost: session.instanceHost }
+            : undefined,
         });
         return NextResponse.json(data);
       }

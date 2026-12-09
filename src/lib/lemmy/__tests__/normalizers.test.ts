@@ -257,4 +257,23 @@ describe("dedupeCommunitiesByName", () => {
     expect(deduped[1].subscribers).toBe(14_500);
     expect(deduped[1].sourceAddress).toBe("!books@lemmy.ml");
   });
+
+  it("prefers active communities over dormant ones with stale subscriber counts", () => {
+    const dormant = {
+      ...makeCommunity("beauty_shots", 15_000, "lemmynsfw.com"),
+      activeWeek: 0,
+      activeMonth: 0,
+      activeHalfYear: 0,
+    };
+    const active = {
+      ...makeCommunity("beauty_shots", 2_500, "fedinsfw.app"),
+      activeWeek: 40,
+      activeMonth: 180,
+      activeHalfYear: 500,
+    };
+
+    const deduped = dedupeCommunitiesByName([dormant, active]);
+    expect(deduped).toHaveLength(1);
+    expect(deduped[0].sourceAddress).toBe("!beauty_shots@fedinsfw.app");
+  });
 });

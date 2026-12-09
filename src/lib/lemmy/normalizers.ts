@@ -238,6 +238,8 @@ export function normalizeCommunity(
     subscribers: counts.subscribers,
     postsCount: counts.posts,
     activeWeek: counts.users_active_week,
+    activeMonth: counts.users_active_month,
+    activeHalfYear: counts.users_active_half_year,
     sourceAddress: host ? `!${cleanName}@${host}` : `!${cleanName}`,
   };
 }
@@ -342,9 +344,23 @@ export function formatRelativeTime(isoString: string): string {
   return `${Math.floor(months / 12)}y ago`;
 }
 
+export function isExplicitlyDormant(c: CleanCommunity): boolean {
+  const hasMetrics =
+    c.activeHalfYear !== undefined ||
+    c.activeMonth !== undefined ||
+    c.activeWeek !== undefined;
+  if (!hasMetrics) return false;
+  return (
+    (c.activeHalfYear ?? 0) === 0 &&
+    (c.activeMonth ?? 0) === 0 &&
+    (c.activeWeek ?? 0) === 0
+  );
+}
+
 /**
  * Deduplicates communities that share the same stripped handle (e.g. c/technology)
- * across different hosts, keeping only the one with the highest member count.
+ * across different hosts, preferring active communities over dormant ones and
+ * otherwise keeping the one with the highest member count.
  */
 export function dedupeCommunitiesByName(
   communities: CleanCommunity[]
@@ -353,7 +369,20 @@ export function dedupeCommunitiesByName(
   for (const community of communities) {
     const key = community.name.toLowerCase();
     const existing = byName.get(key);
-    if (!existing || community.subscribers > existing.subscribers) {
+    if (!existing) {
+      byName.set(key, community);
+      continue;
+    }
+
+    const currDormant = isExplicitlyDormant(community);
+    const prevDormant = isExplicitlyDormant(existing);
+
+    if (prevDormant && !currDormant) {
+      byName.set(key, community);
+    } else if (
+      prevDormant === currDormant &&
+      community.subscribers > existing.subscribers
+    ) {
       byName.set(key, community);
     }
   }

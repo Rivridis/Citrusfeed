@@ -86,6 +86,7 @@ export interface RawLemmyCommunityView {
     users_active_day?: number;
     users_active_week?: number;
     users_active_month?: number;
+    users_active_half_year?: number;
   };
 }
 
@@ -148,6 +149,8 @@ export interface CleanCommunity {
   subscribers: number;
   postsCount: number;
   activeWeek?: number;
+  activeMonth?: number;
+  activeHalfYear?: number;
   /** Tucked inside Community Info disclosure only */
   sourceAddress: string;
 }

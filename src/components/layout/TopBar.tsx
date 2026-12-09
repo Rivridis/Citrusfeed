@@ -3,6 +3,8 @@
 import { useQueryClient } from "@tanstack/react-query";
 import {
   ChevronDown,
+  Eye,
+  EyeOff,
   LogOut,
   Menu,
   Moon,
@@ -19,6 +21,11 @@ import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { findTopicBySlug } from "@/config/topics";
 import { useHydrated } from "@/hooks/useHydrated";
+import type {
+  PublicUserProfile,
+  SubscribedCommunitySummary,
+} from "@/lib/lemmy/auth-api";
+import { cn } from "@/lib/utils";
 import { useAuthStore } from "@/stores/auth";
 import { usePreferencesStore } from "@/stores/preferences";
 
@@ -53,18 +60,22 @@ export function TopBar({ customTitle }: { customTitle?: string }) {
   const mobileInputRef = useRef<HTMLInputElement>(null);
   const userMenuRef = useRef<HTMLDivElement>(null);
 
-  const { user, openLogin, openSignup, openOnboarding, logout } =
+  const { user, openLogin, openSignup, openOnboarding, setSessionData, logout } =
     useAuthStore();
 
   const hydrated = useHydrated();
   const {
     theme,
     toggleTheme,
+    blurNsfw: storedBlurNsfw,
+    setBlurNsfw,
     sidebarCollapsed: storedSidebarCollapsed,
     toggleSidebarCollapsed,
     setMobileDrawerOpen,
   } = usePreferencesStore();
+  const [savingNsfw, setSavingNsfw] = useState(false);
 
+  const blurNsfw = hydrated ? storedBlurNsfw : true;
   const sidebarCollapsed = hydrated ? storedSidebarCollapsed : false;
   const safeTheme = hydrated ? theme : "system";
 
@@ -279,7 +290,7 @@ export function TopBar({ customTitle }: { customTitle?: string }) {
                 </button>
 
                 {userMenuOpen && (
-                  <div className="absolute right-0 mt-2 w-52 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] shadow-xl py-1.5 z-50 text-xs">
+                  <div className="absolute right-0 mt-2 w-60 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] shadow-xl py-1.5 z-50 text-xs">
                     <div className="px-3 py-2 border-b border-[var(--border-subtle)]">
                       <div className="font-bold text-[var(--text-primary)] truncate">
                         {user.handle}
@@ -301,11 +312,96 @@ export function TopBar({ customTitle }: { customTitle?: string }) {
                     </button>
                     <button
                       type="button"
+                      disabled={savingNsfw}
+                      onClick={async () => {
+                        const nextShow = !(user.showNsfw ?? true);
+                        setSavingNsfw(true);
+                        try {
+                          const res = await fetch("/api/lemmy/auth/settings", {
+                            method: "POST",
+                            headers: { "Content-Type": "application/json" },
+                            body: JSON.stringify({ showNsfw: nextShow }),
+                          });
+                          if (res.ok) {
+                            const data = (await res.json()) as {
+                              user: PublicUserProfile;
+                              subscribedCommunities: SubscribedCommunitySummary[];
+                            };
+                            setSessionData(
+                              data.user,
+                              data.subscribedCommunities
+                            );
+                            await queryClient.invalidateQueries({
+                              queryKey: ["search"],
+                            });
+                            await queryClient.invalidateQueries({
+                              queryKey: ["feed"],
+                            });
+                          }
+                        } finally {
+                          setSavingNsfw(false);
+                        }
+                      }}
+                      className="w-full flex items-center justify-between gap-2 px-3 py-2 text-left hover:bg-[var(--bg-hover)] text-[var(--text-primary)] font-medium disabled:opacity-60"
+                    >
+                      <span className="inline-flex items-center gap-2">
+                        <Eye className="h-3.5 w-3.5 text-[var(--text-secondary)]" />
+                        <span>Show NSFW in Search</span>
+                      </span>
+                      <span
+                        className={cn(
+                          "px-1.5 py-0.5 rounded text-[10px] font-bold uppercase",
+                          (user.showNsfw ?? true)
+                            ? "bg-[var(--accent-soft)] text-[var(--accent)]"
+                            : "bg-[var(--bg-subtle)] text-[var(--text-muted)]"
+                        )}
+                      >
+                        {(user.showNsfw ?? true) ? "On" : "Off"}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const nextBlur = !blurNsfw;
+                        setBlurNsfw(nextBlur);
+                        try {
+                          await fetch("/api/lemmy/auth/settings", {
+                            method: "POST",
+                            headers: { "Content-Type": "application/json" },
+                            body: JSON.stringify({ blurNsfw: nextBlur }),
+                          });
+                        } catch {
+                          // Local preference already updated
+                        }
+                      }}
+                      className="w-full flex items-center justify-between gap-2 px-3 py-2 text-left hover:bg-[var(--bg-hover)] text-[var(--text-primary)] font-medium"
+                    >
+                      <span className="inline-flex items-center gap-2">
+                        <EyeOff className="h-3.5 w-3.5 text-[var(--text-secondary)]" />
+                        <span>Blur NSFW Media</span>
+                      </span>
+                      <span
+                        className={cn(
+                          "px-1.5 py-0.5 rounded text-[10px] font-bold uppercase",
+                          blurNsfw
+                            ? "bg-[var(--accent-soft)] text-[var(--accent)]"
+                            : "bg-[var(--bg-subtle)] text-[var(--text-muted)]"
+                        )}
+                      >
+                        {blurNsfw ? "On" : "Off"}
+                      </span>
+                    </button>
+                    <div className="my-1 border-t border-[var(--border-subtle)]" />
+                    <button
+                      type="button"
                       onClick={async () => {
                         setUserMenuOpen(false);
                         await logout();
                         await queryClient.invalidateQueries({
                           queryKey: ["feed"],
+                        });
+                        await queryClient.invalidateQueries({
+                          queryKey: ["search"],
                         });
                       }}
                       className="w-full flex items-center gap-2 px-3 py-2 text-left hover:bg-[var(--bg-hover)] text-rose-500 font-medium"

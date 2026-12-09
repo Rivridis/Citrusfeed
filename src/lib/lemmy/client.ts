@@ -6,6 +6,8 @@ import {
 import {
   buildCommentTree,
   dedupeCommunitiesByName,
+  extractHost,
+  isExplicitlyDormant,
   normalizeCommunity,
   normalizePost,
   resolveCommunityParam,
@@ -507,31 +509,94 @@ export async function searchAll(options: {
   topPeriod?: TopPeriod;
   page?: number;
   limit?: number;
+  includeNsfw?: boolean;
+  auth?: { jwt: string; instanceHost: string };
 }): Promise<SearchData> {
   const q = options.query.trim();
   if (!q) return { posts: [], communities: [] };
 
-  const res = await fetchLemmy<RawSearchResponse>(
-    "search",
-    {
-      q,
-      type_: "All",
-      sort: resolveLemmySort(options.sort ?? "Top", options.topPeriod ?? "TopAll"),
-      show_nsfw: "true",
-      page: options.page ?? 1,
-      limit: options.limit ?? 30,
-    },
-    30
-  );
+  const includeNsfw = options.includeNsfw !== false;
+  // Default search to "Active" (Hot -> Active) so dead/archived servers don't outrank live communities
+  const lemmySort =
+    options.sort === "New"
+      ? "New"
+      : options.sort === "Top"
+        ? options.topPeriod ?? "TopMonth"
+        : "Active";
+
+  let res: RawSearchResponse;
+
+  if (options.auth) {
+    const url = new URL(`https://${options.auth.instanceHost}/api/v3/search`);
+    url.searchParams.set("q", q);
+    url.searchParams.set("type_", "All");
+    url.searchParams.set("sort", lemmySort);
+    url.searchParams.set("show_nsfw", includeNsfw ? "true" : "false");
+    url.searchParams.set("page", String(options.page ?? 1));
+    url.searchParams.set("limit", String(options.limit ?? 30));
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 10_000);
+    try {
+      const fetchRes = await fetch(url.toString(), {
+        method: "GET",
+        headers: {
+          Accept: "application/json",
+          Authorization: `Bearer ${options.auth.jwt}`,
+          "User-Agent": "Citrusfeed/1.0 (Lemmy Web Client)",
+        },
+        signal: controller.signal,
+        cache: "no-store",
+      });
+      if (!fetchRes.ok) {
+        throw new Error(`Upstream API returned ${fetchRes.status}`);
+      }
+      res = (await fetchRes.json()) as RawSearchResponse;
+    } finally {
+      clearTimeout(timer);
+    }
+  } else {
+    res = await fetchLemmy<RawSearchResponse>(
+      "search",
+      {
+        q,
+        type_: "All",
+        sort: lemmySort,
+        show_nsfw: includeNsfw ? "true" : "false",
+        page: options.page ?? 1,
+        limit: options.limit ?? 30,
+      },
+      30
+    );
+  }
 
   const normalizedCommunities = (res.communities ?? [])
-    .filter((c) => !c.community.removed && !c.community.deleted)
-    .map(normalizeCommunity);
+    .filter((c) => {
+      if (c.community.removed || c.community.deleted) return false;
+      if (!includeNsfw && c.community.nsfw) return false;
+      const host = extractHost(c.community.actor_id);
+      if (host === "lemmynsfw.com") return false;
+      return true;
+    })
+    .map(normalizeCommunity)
+    .filter((c) => !isExplicitlyDormant(c));
+
+  const dedupedCommunities = dedupeCommunitiesByName(normalizedCommunities).sort(
+    (a, b) =>
+      (b.activeMonth ?? 0) * 15 +
+      b.subscribers -
+      ((a.activeMonth ?? 0) * 15 + a.subscribers)
+  );
 
   return {
     posts: (res.posts ?? [])
-      .filter((p) => !p.post.removed && !p.post.deleted)
+      .filter((p) => {
+        if (p.post.removed || p.post.deleted) return false;
+        if (!includeNsfw && (p.post.nsfw || p.community.nsfw)) return false;
+        if (extractHost(p.community.actor_id) === "lemmynsfw.com") return false;
+        return true;
+      })
       .map(normalizePost),
-    communities: dedupeCommunitiesByName(normalizedCommunities),
+    communities: dedupedCommunities,
   };
 }
