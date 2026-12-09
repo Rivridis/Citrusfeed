@@ -1,36 +1,174 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+<div align="center">
 
-## Getting Started
+<img src="public/logo.jpg" alt="Citrusfeed Logo" width="96" height="96" style="border-radius: 50%;" />
 
-First, run the development server:
+# Citrusfeed
 
-```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+**A fast, consumer-friendly web client for Lemmy — familiar discussions without the decentralized jargon.**
+
+<p>
+  <a href="#-features">Features</a> •
+  <a href="#-tech-stack">Tech Stack</a> •
+  <a href="#-architecture">Architecture</a> •
+  <a href="#-getting-started">Getting Started</a> •
+  <a href="#-roadmap--support">Roadmap &amp; Support</a>
+</p>
+
+![Next.js](https://img.shields.io/badge/Next.js-16.5.1-000000?style=for-the-badge&logo=nextdotjs&logoColor=white)
+![React](https://img.shields.io/badge/React-19.3-61DAFB?style=for-the-badge&logo=react&logoColor=black)
+![TypeScript](https://img.shields.io/badge/TypeScript-5-3178C6?style=for-the-badge&logo=typescript&logoColor=white)
+![Tailwind CSS](https://img.shields.io/badge/Tailwind_CSS-v4-38B2AC?style=for-the-badge&logo=tailwindcss&logoColor=white)
+![Vitest](https://img.shields.io/badge/Vitest-3.2-6E9F18?style=for-the-badge&logo=vitest&logoColor=white)
+[![Support on Ko-fi](https://img.shields.io/badge/Ko--fi-Support_Citrusfeed-65A30D?style=for-the-badge&logo=kofi&logoColor=white)](https://ko-fi.com/rivridis)
+
+</div>
+
+---
+
+## What is Citrusfeed?
+
+**Citrusfeed** is a modern, topic-first web frontend for public [Lemmy](https://join-lemmy.org/) communities designed to feel immediately natural to everyday discussion-forum users.
+
+Decentralized networks often overwhelm newcomers with `!community@instance.tld` syntax, server selection screens, and account walls before showing a single post. Citrusfeed strips away that friction:
+
+- **Zero Login Walls** — Opens straight into live public feeds (`Home` / `Popular`, `All`, `Explore`, and topic hubs) on first visit.
+- **Clean Presentation** — Formats communities as `c/Community` and users as `u/User`, keeping federation details neatly tucked inside community info panels.
+- **Fresh Citrus Theme** — High-contrast light and dark modes styled with a crisp lime-citrus palette instead of recycled orange clones.
+- **Optional Synced Accounts** — Sign up or sign in to sync subscribed communities and preferences across devices.
+
+---
+
+## ✨ Features
+
+### 📰 Browsing & Discovery
+- **Instant Live Feeds**: Browse **Popular**, **All**, **Following** (when signed in), and topic pages (`/t/[topic]`) with **Hot**, **Top** (time-windowed), and **New** sorting.
+- **Smart Search & Deduplication**: Global search across posts and communities with **Active**, **Top (Month)**, and **New** sorting, member & monthly-active counts, and automatic deduplication that favors live communities over dormant mirrors.
+- **Explore Directory**: Curated everyday topic categories alongside live community discovery at `/explore` and `/communities`.
+- **Deep Comment Trees**: Collapsible, indented nested discussion threads with OP badges, markdown formatting (`GFM`, `::: spoiler` blocks), and sanitized HTML.
+
+### 🔐 Seamless Accounts & Multi-Server Login
+- **Email / Username Login & Rotation**: Supports signing in across multiple popular hubs (`lemmy.world`, `lemmy.zip`, `sh.itjust.works`, `lemmy.ca`) or any custom public instance host via expandable advanced options.
+- **Conflict Resolution**: Automatically detects multi-instance matches and lets you pick the exact account cleanly.
+- **Guided Topic Onboarding**: Pick topics (`What are you into?`) and batch-subscribe to active communities right after signup.
+- **HTTP-Only Session Cookies**: Credentials and tokens stay server-side behind Next.js API routes.
+
+### 🛡️ Media & Safety Controls
+- **Media Previews & Lightbox**: Supports single images, swipeable/stepped galleries, thumbnails with fallback handling, link preview cards, and text previews.
+- **NSFW Blur-to-Reveal & Search Filters**: NSFW media stays blurred by default with per-user controls (**Show NSFW in Search**, **Blur NSFW Media**) synced to account settings.
+- **18+ Age Confirmation Gate**: Prompts `"Are you 18 or older?"` whenever enabling NSFW visibility or unblurring NSFW media (with an instant child-safe redirect on `"No"`).
+
+### 📱 Responsive Desktop & Mobile Shell
+- **Desktop**: Sticky top bar with global search, collapsible left navigation sidebar, centered post stream, and contextual right community info sidebar.
+- **Mobile**: Compact slide-out navigation drawer, full-width thumb-friendly cards, and a persistent bottom navigation bar.
+
+---
+
+## 🛠️ Tech Stack
+
+| Layer | Technology |
+| :--- | :--- |
+| **Framework** | [Next.js 16.5.1](https://nextjs.org/) (App Router, Turbopack) |
+| **UI & Styling** | [React 19.3](https://react.dev/), [Tailwind CSS v4](https://tailwindcss.com/), [Lucide Icons](https://lucide.dev/) |
+| **Language** | [TypeScript 5](https://www.typescriptlang.org/) |
+| **Data & Caching** | [TanStack Query v5](https://tanstack.com/query/latest) |
+| **Client State** | [Zustand v5](https://zustand.docs.pmnd.rs/) (persisted theme, blur, sidebar, and recent communities) |
+| **Markdown** | `react-markdown`, `remark-gfm`, `rehype-sanitize` |
+| **Testing** | [Vitest 3](https://vitest.dev/), Testing Library (`@testing-library/react`), [Playwright](https://playwright.dev/) |
+
+---
+
+## 📂 Architecture
+
+```text
+src/
+├── app/
+│   ├── page.tsx                  # Home / Following / Popular entry feed
+│   ├── popular/ & all/           # Public feed routes
+│   ├── explore/ & communities/   # Topic & community discovery directories
+│   ├── search/                   # SSR + interactive post & community search
+│   ├── t/[topic]/                # Topic category feeds
+│   ├── c/[slug]/                 # Community header, info panel, and feed
+│   ├── post/[id]/                # Full post thread and nested comments
+│   ├── about/                    # Project overview, support & transparent roadmap
+│   └── api/lemmy/                # Server-side Lemmy gateway, auth, settings & subscriptions
+├── components/
+│   ├── auth/                     # AuthModal & OnboardingModal
+│   ├── comments/                 # Recursive collapsible CommentItem & CommentSection
+│   ├── common/                   # AdultConfirmModal, CommunityAvatar, MarkdownContent
+│   ├── community/                # CommunityHeader, CommunityInfoPanel, SubscribeButton
+│   ├── feed/                     # PostCard, PostFeed, PostMediaPreview, SortBar
+│   ├── layout/                   # AppShell, TopBar, LeftSidebar, RightSidebar, BottomNav
+│   └── search/                   # SearchResultsView
+├── config/
+│   ├── instances.ts              # Signup instance rotation & host validation
+│   └── topics.ts                 # Curated everyday topic taxonomy
+├── lib/
+│   ├── auth/session.ts           # Signed HTTP-only session cookie helpers
+│   └── lemmy/                    # Lemmy API client, auth client, normalizers & types
+└── stores/
+    ├── auth.ts                   # Auth user, subscriptions & modal state
+    └── preferences.ts            # Theme, NSFW blur, age gate & UI preferences
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+---
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+## 🚀 Getting Started
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+### Prerequisites
+- **Node.js 20+** and `npm`
 
-## Learn More
+### Installation & Local Development
 
-To learn more about Next.js, take a look at the following resources:
+```bash
+# 1. Clone the repository
+git clone https://github.com/Rivridis/Citrusfeed.git
+cd Citrusfeed
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+# 2. Install dependencies
+npm install
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+# 3. Start the development server
+npm run dev
+```
 
-## Deploy on Vercel
+Open [http://localhost:3000](http://localhost:3000) in your browser.
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+### Environment Variables (Optional)
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+Citrusfeed runs out of the box with sensible defaults. For production deployments, you can set:
+
+| Variable | Description | Default |
+| :--- | :--- | :--- |
+| `SESSION_SECRET` | Secret key used to sign HTTP-only session cookies | Built-in dev fallback |
+| `LEMMY_GATEWAY_URL` | Base Lemmy instance used for public unauthenticated reads | Default public gateway |
+| `NEXT_PUBLIC_DONATE_URL` | Support link shown on the `/about` resources page | `https://ko-fi.com/rivridis` |
+
+### Available Scripts
+
+| Command | Description |
+| :--- | :--- |
+| `npm run dev` | Start Next.js development server |
+| `npm run build` | Create an optimized production build |
+| `npm run start` | Serve the production build |
+| `npm run lint` | Run ESLint across the repository |
+| `npm run test` | Run unit & component test suites with Vitest |
+| `npm run test:watch` | Run Vitest in watch mode |
+
+---
+
+## 🗺️ Roadmap & Support
+
+Citrusfeed is completely ad-free and tracker-free. Community support on [Ko-fi](https://ko-fi.com/rivridis) directly funds infrastructure and upcoming milestones (also listed in `/about`):
+
+1. **Proper Custom Domain** — Dedicated domain, SSL, and DNS setup.
+2. **Hosting a Custom Server** — Dedicated high-speed community server with instant signups while staying connected to public communities.
+3. **Unified Single-Account Login** — One login across Citrusfeed and future companion apps across devices.
+4. **Fast Media Caching & Reliability** — Dedicated media proxying, feed caching, and uptime monitoring.
+5. **Ad-Free Future & Full Interactions** — Expanding into voting, commenting, post creation, and mobile polish without ads.
+
+<div align="center">
+  <br />
+  <a href="https://ko-fi.com/rivridis">
+    <img src="https://img.shields.io/badge/Buy_Me_a_Coffee_on_Ko--fi-Support_the_Project-65A30D?style=for-the-badge&logo=kofi&logoColor=white" alt="Support Citrusfeed on Ko-fi" />
+  </a>
+</div>
