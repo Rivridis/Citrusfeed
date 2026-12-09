@@ -69,6 +69,7 @@ export function TopBar({ customTitle }: { customTitle?: string }) {
     toggleTheme,
     blurNsfw: storedBlurNsfw,
     setBlurNsfw,
+    requestAdultConfirmation,
     sidebarCollapsed: storedSidebarCollapsed,
     toggleSidebarCollapsed,
     setMobileDrawerOpen,
@@ -313,33 +314,40 @@ export function TopBar({ customTitle }: { customTitle?: string }) {
                     <button
                       type="button"
                       disabled={savingNsfw}
-                      onClick={async () => {
+                      onClick={() => {
                         const nextShow = !(user.showNsfw ?? true);
-                        setSavingNsfw(true);
-                        try {
-                          const res = await fetch("/api/lemmy/auth/settings", {
-                            method: "POST",
-                            headers: { "Content-Type": "application/json" },
-                            body: JSON.stringify({ showNsfw: nextShow }),
-                          });
-                          if (res.ok) {
-                            const data = (await res.json()) as {
-                              user: PublicUserProfile;
-                              subscribedCommunities: SubscribedCommunitySummary[];
-                            };
-                            setSessionData(
-                              data.user,
-                              data.subscribedCommunities
-                            );
-                            await queryClient.invalidateQueries({
-                              queryKey: ["search"],
+                        const applyShowNsfw = async () => {
+                          setSavingNsfw(true);
+                          try {
+                            const res = await fetch("/api/lemmy/auth/settings", {
+                              method: "POST",
+                              headers: { "Content-Type": "application/json" },
+                              body: JSON.stringify({ showNsfw: nextShow }),
                             });
-                            await queryClient.invalidateQueries({
-                              queryKey: ["feed"],
-                            });
+                            if (res.ok) {
+                              const data = (await res.json()) as {
+                                user: PublicUserProfile;
+                                subscribedCommunities: SubscribedCommunitySummary[];
+                              };
+                              setSessionData(
+                                data.user,
+                                data.subscribedCommunities
+                              );
+                              await queryClient.invalidateQueries({
+                                queryKey: ["search"],
+                              });
+                              await queryClient.invalidateQueries({
+                                queryKey: ["feed"],
+                              });
+                            }
+                          } finally {
+                            setSavingNsfw(false);
                           }
-                        } finally {
-                          setSavingNsfw(false);
+                        };
+                        if (nextShow) {
+                          requestAdultConfirmation(applyShowNsfw);
+                        } else {
+                          void applyShowNsfw();
                         }
                       }}
                       className="w-full flex items-center justify-between gap-2 px-3 py-2 text-left hover:bg-[var(--bg-hover)] text-[var(--text-primary)] font-medium disabled:opacity-60"
@@ -361,17 +369,24 @@ export function TopBar({ customTitle }: { customTitle?: string }) {
                     </button>
                     <button
                       type="button"
-                      onClick={async () => {
+                      onClick={() => {
                         const nextBlur = !blurNsfw;
-                        setBlurNsfw(nextBlur);
-                        try {
-                          await fetch("/api/lemmy/auth/settings", {
-                            method: "POST",
-                            headers: { "Content-Type": "application/json" },
-                            body: JSON.stringify({ blurNsfw: nextBlur }),
-                          });
-                        } catch {
-                          // Local preference already updated
+                        const applyBlurChange = async () => {
+                          setBlurNsfw(nextBlur);
+                          try {
+                            await fetch("/api/lemmy/auth/settings", {
+                              method: "POST",
+                              headers: { "Content-Type": "application/json" },
+                              body: JSON.stringify({ blurNsfw: nextBlur }),
+                            });
+                          } catch {
+                            // Local preference already updated
+                          }
+                        };
+                        if (!nextBlur) {
+                          requestAdultConfirmation(applyBlurChange);
+                        } else {
+                          void applyBlurChange();
                         }
                       }}
                       className="w-full flex items-center justify-between gap-2 px-3 py-2 text-left hover:bg-[var(--bg-hover)] text-[var(--text-primary)] font-medium"

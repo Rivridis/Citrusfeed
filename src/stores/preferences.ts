@@ -15,6 +15,10 @@ export interface RecentCommunityItem {
 interface PreferencesState {
   theme: ThemePreference;
   blurNsfw: boolean;
+  adultConfirmed: boolean;
+  adultPromptOpen: boolean;
+  adultModalMounted: boolean;
+  pendingAdultCallback: (() => void | Promise<void>) | null;
   sidebarCollapsed: boolean;
   mobileDrawerOpen: boolean;
   recentCommunities: RecentCommunityItem[];
@@ -22,6 +26,10 @@ interface PreferencesState {
   toggleTheme: () => void;
   setBlurNsfw: (blur: boolean) => void;
   toggleBlurNsfw: () => void;
+  setAdultModalMounted: (mounted: boolean) => void;
+  requestAdultConfirmation: (onConfirm: () => void | Promise<void>) => void;
+  confirmAdultAge: () => void;
+  cancelAdultAge: () => void;
   setSidebarCollapsed: (collapsed: boolean) => void;
   toggleSidebarCollapsed: () => void;
   setMobileDrawerOpen: (open: boolean) => void;
@@ -33,6 +41,10 @@ export const usePreferencesStore = create<PreferencesState>()(
     (set, get) => ({
       theme: "system",
       blurNsfw: true,
+      adultConfirmed: false,
+      adultPromptOpen: false,
+      adultModalMounted: false,
+      pendingAdultCallback: null,
       sidebarCollapsed: false,
       mobileDrawerOpen: false,
       recentCommunities: [],
@@ -54,6 +66,36 @@ export const usePreferencesStore = create<PreferencesState>()(
 
       setBlurNsfw: (blurNsfw) => set({ blurNsfw }),
       toggleBlurNsfw: () => set({ blurNsfw: !get().blurNsfw }),
+
+      setAdultModalMounted: (adultModalMounted) => set({ adultModalMounted }),
+
+      requestAdultConfirmation: (onConfirm) => {
+        if (get().adultConfirmed || !get().adultModalMounted) {
+          void onConfirm();
+          return;
+        }
+        set({
+          adultPromptOpen: true,
+          pendingAdultCallback: onConfirm,
+        });
+      },
+
+      confirmAdultAge: () => {
+        const cb = get().pendingAdultCallback;
+        set({
+          adultConfirmed: true,
+          adultPromptOpen: false,
+          pendingAdultCallback: null,
+        });
+        if (cb) void cb();
+      },
+
+      cancelAdultAge: () => {
+        set({
+          adultPromptOpen: false,
+          pendingAdultCallback: null,
+        });
+      },
 
       setSidebarCollapsed: (sidebarCollapsed) => set({ sidebarCollapsed }),
       toggleSidebarCollapsed: () =>

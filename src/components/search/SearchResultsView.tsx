@@ -15,6 +15,7 @@ import { formatCompactNumber } from "@/lib/lemmy/normalizers";
 import type { FeedSort, SearchData } from "@/lib/lemmy/types";
 import { cn } from "@/lib/utils";
 import { useAuthStore } from "@/stores/auth";
+import { usePreferencesStore } from "@/stores/preferences";
 
 export function SearchResultsView({
   initialQuery,
@@ -28,6 +29,9 @@ export function SearchResultsView({
   const queryClient = useQueryClient();
   const router = useRouter();
   const { user, setSessionData, openLogin } = useAuthStore();
+  const requestAdultConfirmation = usePreferencesStore(
+    (s) => s.requestAdultConfirmation
+  );
   const [input, setInput] = useState(initialQuery);
   const [tab, setTab] = useState<"posts" | "communities">("posts");
   const [sort, setSort] = useState<FeedSort>("Hot");
@@ -78,29 +82,37 @@ export function SearchResultsView({
     }
 
     const nextEnabled = !includeNsfw;
-    setLocalNsfwFilter(nextEnabled);
+    const applyNsfwToggle = async () => {
+      setLocalNsfwFilter(nextEnabled);
 
-    if (nextEnabled && user.showNsfw === false) {
-      setUpdatingNsfw(true);
-      try {
-        const res = await fetch("/api/lemmy/auth/settings", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ showNsfw: true }),
-        });
-        if (res.ok) {
-          const updated = (await res.json()) as {
-            user: PublicUserProfile;
-            subscribedCommunities: SubscribedCommunitySummary[];
-          };
-          setSessionData(updated.user, updated.subscribedCommunities);
+      if (nextEnabled && user.showNsfw === false) {
+        setUpdatingNsfw(true);
+        try {
+          const res = await fetch("/api/lemmy/auth/settings", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ showNsfw: true }),
+          });
+          if (res.ok) {
+            const updated = (await res.json()) as {
+              user: PublicUserProfile;
+              subscribedCommunities: SubscribedCommunitySummary[];
+            };
+            setSessionData(updated.user, updated.subscribedCommunities);
+          }
+        } finally {
+          setUpdatingNsfw(false);
         }
-      } finally {
-        setUpdatingNsfw(false);
       }
-    }
 
-    await queryClient.invalidateQueries({ queryKey: ["search"] });
+      await queryClient.invalidateQueries({ queryKey: ["search"] });
+    };
+
+    if (nextEnabled) {
+      requestAdultConfirmation(applyNsfwToggle);
+    } else {
+      await applyNsfwToggle();
+    }
   };
 
   const posts = data?.posts ?? [];

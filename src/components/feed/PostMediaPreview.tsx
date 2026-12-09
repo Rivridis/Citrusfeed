@@ -25,6 +25,9 @@ export function PostMediaPreview({
 }) {
   const hydrated = useHydrated();
   const storedBlurNsfw = usePreferencesStore((s) => s.blurNsfw);
+  const requestAdultConfirmation = usePreferencesStore(
+    (s) => s.requestAdultConfirmation
+  );
   const blurNsfw = hydrated ? storedBlurNsfw : true;
 
   const [revealed, setRevealed] = useState(false);
@@ -48,7 +51,7 @@ export function PostMediaPreview({
           onClick={(e) => {
             e.preventDefault();
             e.stopPropagation();
-            setRevealed(true);
+            requestAdultConfirmation(() => setRevealed(true));
           }}
           className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-black/45 text-white hover:bg-black/55 transition-colors cursor-pointer"
         >

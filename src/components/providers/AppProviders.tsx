@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { AuthModal } from "@/components/auth/AuthModal";
 import { OnboardingModal } from "@/components/auth/OnboardingModal";
+import { AdultConfirmModal } from "@/components/common/AdultConfirmModal";
 import type {
   PublicUserProfile,
   SubscribedCommunitySummary,
@@ -89,6 +90,7 @@ export function AppProviders({ children }: { children: React.ReactNode }) {
       {children}
       <AuthModal />
       <OnboardingModal />
+      <AdultConfirmModal />
     </QueryClientProvider>
   );
 }

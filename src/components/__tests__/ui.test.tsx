@@ -1,13 +1,24 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+} from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { OnboardingModal } from "@/components/auth/OnboardingModal";
 import { CommentItem } from "@/components/comments/CommentItem";
+import {
+  AdultConfirmModal,
+  UNDER_18_REDIRECT_URL,
+} from "@/components/common/AdultConfirmModal";
 import { MarkdownContent } from "@/components/common/MarkdownContent";
 import { SubscribeButton } from "@/components/community/SubscribeButton";
 import { PostCard } from "@/components/feed/PostCard";
 import type { CommentNode, FeedPost } from "@/lib/lemmy/types";
 import { useAuthStore } from "@/stores/auth";
+import { usePreferencesStore } from "@/stores/preferences";
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({
@@ -228,5 +239,66 @@ describe("SubscribeButton & OnboardingModal", () => {
     expect(await screen.findByText("c/games")).toBeInTheDocument();
     expect(screen.getByText("52.7k")).toBeInTheDocument();
     vi.unstubAllGlobals();
+  });
+});
+
+describe("AdultConfirmModal", () => {
+  afterEach(() => {
+    cleanup();
+  });
+
+  it("prompts 18+ confirmation before unlocking NSFW and invokes callback on Yes", () => {
+    cleanup();
+    usePreferencesStore.setState({
+      adultConfirmed: false,
+      adultPromptOpen: false,
+      pendingAdultCallback: null,
+    });
+    const onConfirm = vi.fn();
+    const onUnder18 = vi.fn();
+
+    render(<AdultConfirmModal onUnder18={onUnder18} />);
+
+    act(() => {
+      usePreferencesStore.getState().requestAdultConfirmation(onConfirm);
+    });
+
+    expect(screen.getByText("Are you 18 or older?")).toBeInTheDocument();
+    expect(onConfirm).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: /Yes, I'm 18\+/i }));
+
+    expect(onConfirm).toHaveBeenCalledTimes(1);
+    expect(onUnder18).not.toHaveBeenCalled();
+    expect(usePreferencesStore.getState().adultConfirmed).toBe(true);
+    expect(screen.queryByText("Are you 18 or older?")).not.toBeInTheDocument();
+  });
+
+  it("redirects to Baby Shark on No without invoking the NSFW enable callback", () => {
+    usePreferencesStore.setState({
+      adultConfirmed: false,
+      adultPromptOpen: false,
+      pendingAdultCallback: null,
+    });
+    const onConfirm = vi.fn();
+    const onUnder18 = vi.fn();
+
+    render(<AdultConfirmModal onUnder18={onUnder18} />);
+
+    act(() => {
+      usePreferencesStore.getState().requestAdultConfirmation(onConfirm);
+    });
+
+    expect(screen.getByText("Are you 18 or older?")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /^No$/i }));
+
+    expect(onConfirm).not.toHaveBeenCalled();
+    expect(onUnder18).toHaveBeenCalledWith(
+      "https://www.youtube.com/watch?v=020g-0hhCAU"
+    );
+    expect(UNDER_18_REDIRECT_URL).toBe(
+      "https://www.youtube.com/watch?v=020g-0hhCAU"
+    );
+    expect(usePreferencesStore.getState().adultConfirmed).toBe(false);
   });
 });
