@@ -1,0 +1,361 @@
+import {
+  findCuratedByLemmyName,
+  findCuratedBySlug,
+} from "@/config/topics";
+import type {
+  CleanCommunity,
+  CommentNode,
+  FeedPost,
+  PostMedia,
+  RawLemmyCommentView,
+  RawLemmyCommunityView,
+  RawLemmyPostView,
+} from "./types";
+
+const IMAGE_EXT_RE = /\.(png|jpe?g|gif|webp|avif)(\?.*)?$/i;
+const VIDEO_EXT_RE = /\.(mp4|webm|mov)(\?.*)?$/i;
+const MARKDOWN_IMAGE_RE = /!\[[^\]]*\]\((https?:\/\/[^)\s]+)\)/g;
+
+/** Extracts hostname from an ActivityPub actor_id / ap_id URL safely */
+export function extractHost(url?: string): string {
+  if (!url) return "";
+  try {
+    return new URL(url).host;
+  } catch {
+    return "";
+  }
+}
+
+/** Strips @domain.tld from any raw name or handle */
+export function stripDomain(raw: string): string {
+  const trimmed = raw.trim().replace(/^[!@]/, "");
+  const atIdx = trimmed.indexOf("@");
+  return atIdx >= 0 ? trimmed.slice(0, atIdx) : trimmed;
+}
+
+/** Clean Reddit-style community handle (never exposes @domain) */
+export function formatCommunityHandle(name: string): string {
+  return `c/${stripDomain(name)}`;
+}
+
+/** Clean Reddit-style author handle (never exposes @domain) */
+export function formatAuthorHandle(name: string): string {
+  return `u/${stripDomain(name)}`;
+}
+
+/** Maps a Lemmy community to a collision-safe URL slug without exposing @ in the UI */
+export function toCommunitySlug(community: {
+  name: string;
+  actor_id: string;
+}): string {
+  const host = extractHost(community.actor_id);
+  const cleanName = stripDomain(community.name);
+  if (host) {
+    const curated = findCuratedByLemmyName(`${cleanName}@${host}`);
+    if (curated) return curated.slug;
+    if (host === "lemmy.world") return cleanName;
+    return `${cleanName}~${host}`;
+  }
+  return cleanName;
+}
+
+/** Resolves a route /c/[slug] param into the Lemmy API `community_name` query param */
+export function resolveCommunityParam(slug: string): string {
+  const decoded = decodeURIComponent(slug);
+  const curated = findCuratedBySlug(decoded);
+  if (curated) return curated.lemmyName;
+  if (decoded.includes("~")) {
+    return decoded.replace("~", "@");
+  }
+  return decoded;
+}
+
+function getYouTubeEmbedUrl(url: string): string | undefined {
+  try {
+    const parsed = new URL(url);
+    const host = parsed.hostname.replace(/^www\./, "");
+    if (host === "youtube.com" || host === "m.youtube.com") {
+      const v = parsed.searchParams.get("v");
+      if (v) return `https://www.youtube-nocookie.com/embed/${v}`;
+      if (parsed.pathname.startsWith("/shorts/")) {
+        const id = parsed.pathname.split("/")[2];
+        if (id) return `https://www.youtube-nocookie.com/embed/${id}`;
+      }
+    }
+    if (host === "youtu.be") {
+      const id = parsed.pathname.slice(1).split("/")[0];
+      if (id) return `https://www.youtube-nocookie.com/embed/${id}`;
+    }
+  } catch {
+    return undefined;
+  }
+  return undefined;
+}
+
+function extractBodyImages(body?: string): string[] {
+  if (!body) return [];
+  const matches: string[] = [];
+  let match: RegExpExecArray | null;
+  const re = new RegExp(MARKDOWN_IMAGE_RE);
+  while ((match = re.exec(body)) !== null) {
+    if (match[1] && !matches.includes(match[1])) {
+      matches.push(match[1]);
+    }
+  }
+  return matches;
+}
+
+function cleanCrosspostBody(body?: string): string | undefined {
+  if (!body) return undefined;
+  const cleaned = body
+    .replace(/^cross-posted from:\s*https?:\/\/\S+\s*/gim, "")
+    .trim();
+  return cleaned || undefined;
+}
+
+export function detectPostMedia(view: RawLemmyPostView): PostMedia {
+  const { post, image_details } = view;
+  const url = post.url?.trim();
+  const bodyImages = extractBodyImages(post.body);
+
+  if (!url) {
+    if (bodyImages.length > 1) {
+      return { kind: "gallery", images: bodyImages };
+    }
+    if (bodyImages.length === 1) {
+      return { kind: "image", images: bodyImages };
+    }
+    return { kind: "text", images: [] };
+  }
+
+  let domain = "";
+  try {
+    domain = new URL(url).hostname.replace(/^www\./, "");
+  } catch {
+    domain = "";
+  }
+
+  // IMPORTANT: Check post.url_content_type (not image_details.content_type, which is the OG thumbnail's type!)
+  const urlContentType = post.url_content_type ?? "";
+  const isImage =
+    urlContentType.startsWith("image/") ||
+    IMAGE_EXT_RE.test(url) ||
+    image_details?.link === url;
+
+  if (isImage) {
+    const allImages = [url, ...bodyImages.filter((img) => img !== url)];
+    return {
+      kind: allImages.length > 1 ? "gallery" : "image",
+      images: allImages,
+      thumbnailUrl: image_details?.link ?? post.thumbnail_url ?? url,
+      externalUrl: url,
+      domain,
+      width: image_details?.width,
+      height: image_details?.height,
+    };
+  }
+
+  const videoEmbedUrl = getYouTubeEmbedUrl(url);
+  if (
+    videoEmbedUrl ||
+    urlContentType.startsWith("video/") ||
+    VIDEO_EXT_RE.test(url)
+  ) {
+    return {
+      kind: "video",
+      images: [],
+      thumbnailUrl: post.thumbnail_url ?? image_details?.link,
+      externalUrl: url,
+      domain,
+      embedTitle: post.embed_title,
+      videoEmbedUrl,
+    };
+  }
+
+  return {
+    kind: "link",
+    images: [],
+    thumbnailUrl: post.thumbnail_url ?? image_details?.link,
+    externalUrl: url,
+    domain,
+    embedTitle: post.embed_title,
+    embedDescription: post.embed_description,
+  };
+}
+
+export function normalizePost(view: RawLemmyPostView): FeedPost {
+  const { post, creator, community, counts } = view;
+  const slug = toCommunitySlug(community);
+
+  return {
+    id: post.id,
+    title: post.name,
+    body: cleanCrosspostBody(post.body),
+    publishedAt: post.published,
+    nsfw: Boolean(post.nsfw || community.nsfw),
+    pinned: Boolean(post.featured_community || post.featured_local),
+    locked: Boolean(post.locked),
+    score: counts.score,
+    commentsCount: counts.comments,
+    community: {
+      id: community.id,
+      slug,
+      handle: formatCommunityHandle(community.name),
+      name: stripDomain(community.name),
+      title: community.title || stripDomain(community.name),
+      icon: community.icon,
+      nsfw: Boolean(community.nsfw),
+    },
+    author: {
+      id: creator.id,
+      handle: formatAuthorHandle(creator.name),
+      displayName: creator.display_name || stripDomain(creator.name),
+      avatar: creator.avatar,
+      isBot: creator.bot_account,
+      isModerator: view.creator_is_moderator,
+      isAdmin: view.creator_is_admin,
+    },
+    media: detectPostMedia(view),
+  };
+}
+
+export function normalizeCommunity(
+  view: RawLemmyCommunityView
+): CleanCommunity {
+  const { community, counts } = view;
+  const host = extractHost(community.actor_id);
+  const cleanName = stripDomain(community.name);
+  return {
+    id: community.id,
+    slug: toCommunitySlug(community),
+    handle: formatCommunityHandle(community.name),
+    name: cleanName,
+    title: community.title || cleanName,
+    description: community.description,
+    icon: community.icon,
+    banner: community.banner,
+    nsfw: Boolean(community.nsfw),
+    subscribers: counts.subscribers,
+    postsCount: counts.posts,
+    activeWeek: counts.users_active_week,
+    sourceAddress: host ? `!${cleanName}@${host}` : `!${cleanName}`,
+  };
+}
+
+/**
+ * Reconstructs a nested Reddit-style comment tree from Lemmy's flat array
+ * using the PostgreSQL ltree `path` string (e.g. "0.123.456").
+ */
+export function buildCommentTree(views: RawLemmyCommentView[]): CommentNode[] {
+  const nodeMap = new Map<number, CommentNode>();
+  const roots: CommentNode[] = [];
+
+  for (const view of views) {
+    const { comment, creator, counts } = view;
+    const segments = comment.path.split(".").filter(Boolean);
+    const depth = Math.max(0, segments.length - 2);
+
+    const node: CommentNode = {
+      id: comment.id,
+      postId: comment.post_id,
+      content: comment.removed
+        ? "*[This comment was removed by moderators]*"
+        : comment.deleted
+          ? "*[This comment was deleted by the author]*"
+          : comment.content,
+      publishedAt: comment.published,
+      score: counts.score,
+      childCount: counts.child_count,
+      depth,
+      removed: Boolean(comment.removed),
+      deleted: Boolean(comment.deleted),
+      distinguished: Boolean(comment.distinguished),
+      author: {
+        id: creator.id,
+        handle: comment.deleted
+          ? "u/deleted"
+          : formatAuthorHandle(creator.name),
+        displayName: comment.deleted
+          ? "deleted"
+          : creator.display_name || stripDomain(creator.name),
+        avatar: comment.deleted ? undefined : creator.avatar,
+        isBot: creator.bot_account,
+        isModerator: view.creator_is_moderator,
+        isAdmin: view.creator_is_admin,
+      },
+      children: [],
+    };
+
+    nodeMap.set(node.id, node);
+  }
+
+  for (const view of views) {
+    const node = nodeMap.get(view.comment.id);
+    if (!node) continue;
+
+    const segments = view.comment.path.split(".").filter(Boolean);
+    // Walk backwards from immediate parent to find nearest loaded ancestor
+    let attached = false;
+    for (let i = segments.length - 2; i >= 1; i--) {
+      const ancestorId = Number(segments[i]);
+      const parent = nodeMap.get(ancestorId);
+      if (parent) {
+        node.depth = parent.depth + 1;
+        parent.children.push(node);
+        attached = true;
+        break;
+      }
+    }
+
+    if (!attached) {
+      node.depth = 0;
+      roots.push(node);
+    }
+  }
+
+  return roots;
+}
+
+export function formatCompactNumber(num: number): string {
+  if (Math.abs(num) >= 1_000_000) {
+    return `${(num / 1_000_000).toFixed(1).replace(/\.0$/, "")}M`;
+  }
+  if (Math.abs(num) >= 1_000) {
+    return `${(num / 1_000).toFixed(1).replace(/\.0$/, "")}k`;
+  }
+  return String(num);
+}
+
+export function formatRelativeTime(isoString: string): string {
+  const date = new Date(isoString);
+  if (Number.isNaN(date.getTime())) return "";
+  const diffSec = Math.max(0, Math.floor((Date.now() - date.getTime()) / 1000));
+  if (diffSec < 60) return "just now";
+  const mins = Math.floor(diffSec / 60);
+  if (mins < 60) return `${mins}m ago`;
+  const hours = Math.floor(mins / 60);
+  if (hours < 24) return `${hours}h ago`;
+  const days = Math.floor(hours / 24);
+  if (days < 30) return `${days}d ago`;
+  const months = Math.floor(days / 30);
+  if (months < 12) return `${months}mo ago`;
+  return `${Math.floor(months / 12)}y ago`;
+}
+
+/**
+ * Deduplicates communities that share the same stripped handle (e.g. c/technology)
+ * across different hosts, keeping only the one with the highest member count.
+ */
+export function dedupeCommunitiesByName(
+  communities: CleanCommunity[]
+): CleanCommunity[] {
+  const byName = new Map<string, CleanCommunity>();
+  for (const community of communities) {
+    const key = community.name.toLowerCase();
+    const existing = byName.get(key);
+    if (!existing || community.subscribers > existing.subscribers) {
+      byName.set(key, community);
+    }
+  }
+  return Array.from(byName.values());
+}

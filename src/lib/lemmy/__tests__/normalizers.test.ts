@@ -1,0 +1,260 @@
+import { describe, expect, it } from "vitest";
+import {
+  buildCommentTree,
+  dedupeCommunitiesByName,
+  detectPostMedia,
+  formatAuthorHandle,
+  formatCommunityHandle,
+  formatCompactNumber,
+  normalizePost,
+  resolveCommunityParam,
+  stripDomain,
+  toCommunitySlug,
+} from "../normalizers";
+import type {
+  CleanCommunity,
+  RawLemmyCommentView,
+  RawLemmyPostView,
+} from "../types";
+
+describe("Lemmy domain stripping and handles", () => {
+  it("strips @domain.tld and leading prefixes cleanly", () => {
+    expect(stripDomain("!gaming@lemmy.world")).toBe("gaming");
+    expect(stripDomain("@alex@lemmy.ml")).toBe("alex");
+    expect(stripDomain("technology")).toBe("technology");
+  });
+
+  it("formats Reddit-style c/ and u/ handles without domain clutter", () => {
+    expect(formatCommunityHandle("!gaming@lemmy.world")).toBe("c/gaming");
+    expect(formatAuthorHandle("@alex@programming.dev")).toBe("u/alex");
+  });
+
+  it("maps curated and non-default communities to collision-safe slugs", () => {
+    expect(
+      toCommunitySlug({
+        name: "memes",
+        actor_id: "https://lemmy.ml/c/memes",
+      })
+    ).toBe("memes");
+
+    expect(
+      toCommunitySlug({
+        name: "customsub",
+        actor_id: "https://sh.itjust.works/c/customsub",
+      })
+    ).toBe("customsub~sh.itjust.works");
+
+    expect(resolveCommunityParam("memes")).toBe("memes@lemmy.ml");
+    expect(resolveCommunityParam("customsub~sh.itjust.works")).toBe(
+      "customsub@sh.itjust.works"
+    );
+  });
+});
+
+describe("detectPostMedia and normalizePost", () => {
+  const basePost: RawLemmyPostView = {
+    post: {
+      id: 42,
+      name: "Great landscape shot",
+      creator_id: 10,
+      community_id: 20,
+      removed: false,
+      locked: false,
+      published: "2026-01-01T12:00:00Z",
+      deleted: false,
+      nsfw: false,
+      ap_id: "https://lemmy.world/post/42",
+    },
+    creator: {
+      id: 10,
+      name: "shutterbug",
+      published: "2025-01-01T00:00:00Z",
+      actor_id: "https://lemmy.ml/u/shutterbug",
+    },
+    community: {
+      id: 20,
+      name: "photography",
+      title: "Photography",
+      published: "2024-01-01T00:00:00Z",
+      nsfw: false,
+      actor_id: "https://lemmy.world/c/photography",
+    },
+    counts: {
+      post_id: 42,
+      comments: 15,
+      score: 1420,
+      upvotes: 1450,
+      downvotes: 30,
+      published: "2026-01-01T12:00:00Z",
+    },
+  };
+
+  it("detects images, galleries, YouTube videos, and external links", () => {
+    const imgMedia = detectPostMedia({
+      ...basePost,
+      post: { ...basePost.post, url: "https://cdn.example.com/photo.jpg" },
+    });
+    expect(imgMedia.kind).toBe("image");
+    expect(imgMedia.images).toEqual(["https://cdn.example.com/photo.jpg"]);
+
+    const galleryMedia = detectPostMedia({
+      ...basePost,
+      post: {
+        ...basePost.post,
+        url: "https://cdn.example.com/1.png",
+        body: "![two](https://cdn.example.com/2.png)",
+      },
+    });
+    expect(galleryMedia.kind).toBe("gallery");
+    expect(galleryMedia.images).toHaveLength(2);
+
+    const ytMedia = detectPostMedia({
+      ...basePost,
+      post: { ...basePost.post, url: "https://youtu.be/dQw4w9WgXcQ" },
+    });
+    expect(ytMedia.kind).toBe("video");
+    expect(ytMedia.videoEmbedUrl).toContain("youtube-nocookie.com/embed/");
+
+    const linkMedia = detectPostMedia({
+      ...basePost,
+      post: { ...basePost.post, url: "https://www.arstechnica.com/article" },
+    });
+    expect(linkMedia.kind).toBe("link");
+    expect(linkMedia.domain).toBe("arstechnica.com");
+
+    // Link post carrying image_details for its OG thumbnail must remain a link, never an image
+    const articleWithThumb = detectPostMedia({
+      ...basePost,
+      post: {
+        ...basePost.post,
+        url: "https://www.ipsos.com/en-us/poll",
+        url_content_type: "text/html; charset=utf-8",
+        embed_title: "Ipsos Poll",
+      },
+      image_details: {
+        link: "https://lemmy.world/pictrs/image/thumb.jpeg",
+        width: 512,
+        height: 418,
+        content_type: "image/jpeg",
+      },
+    });
+    expect(articleWithThumb.kind).toBe("link");
+    expect(articleWithThumb.thumbnailUrl).toBe(
+      "https://lemmy.world/pictrs/image/thumb.jpeg"
+    );
+  });
+
+  it("normalizes PostView cleanly without exposing @domain or cross-post jargon", () => {
+    const normalized = normalizePost({
+      ...basePost,
+      post: {
+        ...basePost.post,
+        body: "cross-posted from: https://feddit.online/c/tech@feddit.online/p/123\n\nActual summary text.",
+      },
+    });
+    expect(normalized.community.handle).toBe("c/photography");
+    expect(normalized.author.handle).toBe("u/shutterbug");
+    expect(normalized.body).toBe("Actual summary text.");
+    expect(formatCompactNumber(normalized.score)).toBe("1.4k");
+  });
+});
+
+describe("buildCommentTree", () => {
+  const makeComment = (
+    id: number,
+    path: string,
+    content: string
+  ): RawLemmyCommentView => ({
+    comment: {
+      id,
+      creator_id: id * 10,
+      post_id: 99,
+      content,
+      removed: false,
+      published: "2026-01-01T12:00:00Z",
+      deleted: false,
+      ap_id: `https://lemmy.world/comment/${id}`,
+      path,
+    },
+    creator: {
+      id: id * 10,
+      name: `user${id}`,
+      published: "2025-01-01T00:00:00Z",
+      actor_id: `https://lemmy.world/u/user${id}`,
+    },
+    counts: {
+      comment_id: id,
+      score: 10 + id,
+      upvotes: 10 + id,
+      downvotes: 0,
+      published: "2026-01-01T12:00:00Z",
+      child_count: 0,
+    },
+  });
+
+  it("reconstructs multi-level nested comment trees from ltree paths", () => {
+    const flat = [
+      makeComment(1, "0.1", "Root 1"),
+      makeComment(2, "0.1.2", "Child of 1"),
+      makeComment(3, "0.1.2.3", "Grandchild of 2"),
+      makeComment(4, "0.4", "Root 2"),
+    ];
+
+    const tree = buildCommentTree(flat);
+    expect(tree).toHaveLength(2);
+    expect(tree[0].id).toBe(1);
+    expect(tree[0].depth).toBe(0);
+    expect(tree[0].children[0].id).toBe(2);
+    expect(tree[0].children[0].depth).toBe(1);
+    expect(tree[0].children[0].children[0].id).toBe(3);
+    expect(tree[0].children[0].children[0].depth).toBe(2);
+    expect(tree[1].id).toBe(4);
+  });
+
+  it("attaches to nearest loaded ancestor if intermediate parent is missing", () => {
+    const flat = [
+      makeComment(1, "0.1", "Root 1"),
+      makeComment(3, "0.1.999.3", "Orphan child attached to Root 1"),
+    ];
+    const tree = buildCommentTree(flat);
+    expect(tree).toHaveLength(1);
+    expect(tree[0].children).toHaveLength(1);
+    expect(tree[0].children[0].id).toBe(3);
+    expect(tree[0].children[0].depth).toBe(1);
+  });
+});
+
+describe("dedupeCommunitiesByName", () => {
+  const makeCommunity = (
+    name: string,
+    subscribers: number,
+    host: string
+  ): CleanCommunity => ({
+    id: subscribers,
+    slug: `${name}~${host}`,
+    handle: `c/${name}`,
+    name,
+    title: name,
+    nsfw: false,
+    subscribers,
+    postsCount: 100,
+    sourceAddress: `!${name}@${host}`,
+  });
+
+  it("hides duplicate communities with lower member counts", () => {
+    const input = [
+      makeCommunity("technology", 43_000, "lemmy.ml"),
+      makeCommunity("technology", 90_900, "lemmy.world"),
+      makeCommunity("technology", 7_600, "lemmy.zip"),
+      makeCommunity("books", 14_500, "lemmy.ml"),
+      makeCommunity("books", 9_000, "lemmy.world"),
+    ];
+
+    const deduped = dedupeCommunitiesByName(input);
+    expect(deduped).toHaveLength(2);
+    expect(deduped[0].subscribers).toBe(90_900);
+    expect(deduped[0].sourceAddress).toBe("!technology@lemmy.world");
+    expect(deduped[1].subscribers).toBe(14_500);
+    expect(deduped[1].sourceAddress).toBe("!books@lemmy.ml");
+  });
+});

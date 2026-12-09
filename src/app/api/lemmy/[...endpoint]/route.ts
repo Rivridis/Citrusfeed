@@ -1,0 +1,134 @@
+import { NextRequest, NextResponse } from "next/server";
+import {
+  getCommunityDetail,
+  getFeedPosts,
+  getPopularCommunities,
+  getPostDetail,
+  getTopicFeed,
+  searchAll,
+} from "@/lib/lemmy/client";
+import type {
+  CommentSort,
+  FeedListing,
+  FeedSort,
+  TopPeriod,
+} from "@/lib/lemmy/types";
+
+function parseFeedSort(val: string | null): FeedSort {
+  if (val === "Top" || val === "New" || val === "Hot") return val;
+  return "Hot";
+}
+
+function parseTopPeriod(val: string | null): TopPeriod {
+  if (
+    val === "TopDay" ||
+    val === "TopWeek" ||
+    val === "TopMonth" ||
+    val === "TopAll"
+  ) {
+    return val;
+  }
+  return "TopDay";
+}
+
+function parseCommentSort(val: string | null): CommentSort {
+  if (val === "Top" || val === "Hot" || val === "New" || val === "Old") {
+    return val;
+  }
+  return "Top";
+}
+
+export async function GET(
+  request: NextRequest,
+  context: { params: Promise<{ endpoint: string[] }> }
+) {
+  const { endpoint } = await context.params;
+  const route = endpoint.join("/");
+  const sp = request.nextUrl.searchParams;
+
+  try {
+    switch (route) {
+      case "posts": {
+        const listing: FeedListing =
+          sp.get("listing") === "All" ? "All" : "Popular";
+        const data = await getFeedPosts({
+          listing,
+          sort: parseFeedSort(sp.get("sort")),
+          topPeriod: parseTopPeriod(sp.get("topPeriod")),
+          communitySlug: sp.get("community") ?? undefined,
+          pageCursor: sp.get("cursor") ?? undefined,
+          limit: Math.min(30, Number(sp.get("limit") ?? 20) || 20),
+        });
+        return NextResponse.json(data);
+      }
+
+      case "topic": {
+        const topicSlug = sp.get("slug") ?? "";
+        if (!topicSlug) {
+          return NextResponse.json(
+            { error: "Missing topic slug" },
+            { status: 400 }
+          );
+        }
+        const data = await getTopicFeed({
+          topicSlug,
+          sort: parseFeedSort(sp.get("sort")),
+          topPeriod: parseTopPeriod(sp.get("topPeriod")),
+          pageCursor: sp.get("cursor") ?? undefined,
+        });
+        return NextResponse.json(data);
+      }
+
+      case "post": {
+        const postId = Number(sp.get("id"));
+        if (!Number.isInteger(postId) || postId <= 0) {
+          return NextResponse.json(
+            { error: "Invalid post id" },
+            { status: 400 }
+          );
+        }
+        const data = await getPostDetail({
+          postId,
+          commentSort: parseCommentSort(sp.get("sort")),
+        });
+        return NextResponse.json(data);
+      }
+
+      case "community": {
+        const slug = sp.get("slug") ?? "";
+        if (!slug) {
+          return NextResponse.json(
+            { error: "Missing community slug" },
+            { status: 400 }
+          );
+        }
+        const data = await getCommunityDetail(slug);
+        return NextResponse.json(data);
+      }
+
+      case "communities/popular": {
+        const data = await getPopularCommunities(12);
+        return NextResponse.json({ communities: data });
+      }
+
+      case "search": {
+        const query = sp.get("q") ?? "";
+        const page = Math.max(1, Number(sp.get("page") ?? 1) || 1);
+        const data = await searchAll({
+          query,
+          sort: parseFeedSort(sp.get("sort")),
+          topPeriod: parseTopPeriod(sp.get("topPeriod")),
+          page,
+        });
+        return NextResponse.json(data);
+      }
+
+      default:
+        return NextResponse.json({ error: "Not found" }, { status: 404 });
+    }
+  } catch (error) {
+    const message =
+      error instanceof Error ? error.message : "Failed to load feed data";
+    return NextResponse.json({ error: message }, { status: 502 });
+  }
+}
