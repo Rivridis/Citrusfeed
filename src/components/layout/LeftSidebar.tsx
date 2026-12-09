@@ -362,11 +362,11 @@ export function LeftSidebar() {
       <aside
         aria-label="Primary Navigation"
         className={cn(
-          "hidden lg:block shrink-0 border-r border-[var(--border-subtle)] bg-[var(--bg-surface)] transition-[width] duration-200 overflow-hidden",
+          "hidden lg:block sticky top-14 self-start h-[calc(100vh-3.5rem)] shrink-0 border-r border-[var(--border-subtle)] bg-[var(--bg-surface)] transition-[width] duration-200 overflow-x-hidden overflow-y-auto",
           sidebarCollapsed ? "w-0 border-r-0" : "w-60"
         )}
       >
-        <div className="sticky top-14 h-[calc(100vh-3.5rem)] w-60 overflow-y-auto">
+        <div className="w-60">
           <SidebarNavContent />
         </div>
       </aside>
