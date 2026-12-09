@@ -7,11 +7,11 @@
 **A fast, consumer-friendly web client for Lemmy, familiar discussions without the decentralized jargon.**
 
 <p>
-  <a href="#-features">Features</a> •
-  <a href="#-tech-stack">Tech Stack</a> •
-  <a href="#-architecture">Architecture</a> •
-  <a href="#-getting-started">Getting Started</a> •
-  <a href="#-roadmap--support">Roadmap &amp; Support</a> •
+  <a href="#features">Features</a> •
+  <a href="#tech-stack">Tech Stack</a> •
+  <a href="#architecture">Architecture</a> •
+  <a href="#getting-started">Getting Started</a> •
+  <a href="#roadmap-and-support">Roadmap &amp; Support</a> •
   <a href="https://discord.gg/eVKE3A3fH9">Discord</a> •
   <a href="https://github.com/Rivridis/Citrusfeed">GitHub</a>
 </p>
@@ -46,7 +46,7 @@ Decentralized networks often overwhelm newcomers with `!community@instance.tld` 
 
 ---
 
-## ✨ Features
+## Features
 
 ### 📰 Browsing & Discovery
 - **Instant Live Feeds**: Browse **Popular**, **All**, **Following** (when signed in), and topic pages (`/t/[topic]`) with **Hot**, **Top** (time-windowed), and **New** sorting.
@@ -71,7 +71,7 @@ Decentralized networks often overwhelm newcomers with `!community@instance.tld` 
 
 ---
 
-## 🛠️ Tech Stack
+## Tech Stack
 
 | Layer | Technology |
 | :--- | :--- |
@@ -85,7 +85,7 @@ Decentralized networks often overwhelm newcomers with `!community@instance.tld` 
 
 ---
 
-## 📂 Architecture
+## Architecture
 
 ```text
 src/
@@ -120,7 +120,7 @@ src/
 
 ---
 
-## 🚀 Getting Started
+## Getting Started
 
 ### Prerequisites
 - **Node.js 20+** and `npm`
@@ -164,7 +164,7 @@ Citrusfeed runs out of the box with sensible defaults. For production deployment
 
 ---
 
-## 🗺️ Roadmap & Support
+## Roadmap and Support
 
 Citrusfeed is completely ad-free with zero paywalls. Community support on [Ko-fi](https://ko-fi.com/rivridis) directly funds custom server hosting, unified accounts, and **upcoming Mastodon integration** (also visible in `/about#donate`):
 
@@ -175,7 +175,7 @@ Citrusfeed is completely ad-free with zero paywalls. Community support on [Ko-fi
 5. **Fast Media Caching & Reliability** — Dedicated media proxying, feed caching, and uptime monitoring.
 6. **Ad-Free Future & Full Interactions** — Expanding into voting, commenting, post creation, and mobile polish without ads.
 
-## 💬 Community & Links
+## Community and Links
 
 - **Discord**: [Join the Citrusfeed Discord](https://discord.gg/eVKE3A3fH9)
 - **GitHub**: [Rivridis/Citrusfeed](https://github.com/Rivridis/Citrusfeed)
