@@ -67,18 +67,17 @@ describe("Encrypted session cookies", () => {
   });
 });
 
-describe("4-instance signup rotation and login parsing", () => {
-  it("rotates cleanly across the 4 signup instances", () => {
-    expect(SIGNUP_INSTANCES).toHaveLength(4);
+describe("Signup rotation and login parsing", () => {
+  it("rotates cleanly across lemmy.world and sh.itjust.works", () => {
+    expect(SIGNUP_INSTANCES).toHaveLength(2);
     const first = getRotatedInstanceOrder({ startIndex: 0 }).map(
       (i) => i.host
     );
     const second = getRotatedInstanceOrder({ startIndex: 1 }).map(
       (i) => i.host
     );
-    expect(first[0]).toBe("lemmy.world");
-    expect(second[0]).toBe("lemmy.zip");
-    expect(second[3]).toBe("lemmy.world");
+    expect(first).toEqual(["lemmy.world", "sh.itjust.works"]);
+    expect(second).toEqual(["sh.itjust.works", "lemmy.world"]);
   });
 
   it("parses federated @user@host handles vs standard emails", () => {
@@ -90,9 +89,9 @@ describe("4-instance signup rotation and login parsing", () => {
       usernameOrEmail: "alex",
       instanceHost: "sh.itjust.works",
     });
-    expect(parseLoginIdentifier("alex@gmail.com", "lemmy.ca")).toEqual({
+    expect(parseLoginIdentifier("alex@gmail.com", "sh.itjust.works")).toEqual({
       usernameOrEmail: "alex@gmail.com",
-      instanceHost: "lemmy.ca",
+      instanceHost: "sh.itjust.works",
     });
   });
 
@@ -131,7 +130,7 @@ describe("4-instance signup rotation and login parsing", () => {
 
     vi.stubGlobal("fetch", fetchMock);
     const config = await getRotatedSignupConfig({ startIndex: 0 });
-    expect(config.host).toBe("lemmy.zip");
+    expect(config.host).toBe("sh.itjust.works");
     vi.unstubAllGlobals();
   });
 
@@ -146,7 +145,7 @@ describe("4-instance signup rotation and login parsing", () => {
     );
     await expect(
       registerOnInstance({
-        instanceHost: "lemmy.zip",
+        instanceHost: "sh.itjust.works",
         username: "alex",
         password: "123",
         passwordVerify: "123",
@@ -172,6 +171,65 @@ describe("4-instance signup rotation and login parsing", () => {
         password: "password1234",
       })
     ).rejects.toThrow(/Disposable email not permitted/);
+    vi.unstubAllGlobals();
+  });
+
+  it("skips instances where captcha_enabled=true but get_captcha fails", async () => {
+    const fetchMock = vi
+      .fn()
+      // 1st server site -> captcha_enabled: true
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        text: async () =>
+          JSON.stringify({
+            site_view: {
+              local_site: {
+                registration_mode: "RequireApplication",
+                enable_nsfw: true,
+                captcha_enabled: true,
+              },
+            },
+          }),
+      })
+      // 1st server get_captcha -> fails
+      .mockResolvedValueOnce({
+        ok: false,
+        status: 502,
+        text: async () => JSON.stringify({ error: "captcha_failed" }),
+      })
+      // 2nd server site -> valid
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        text: async () =>
+          JSON.stringify({
+            site_view: {
+              local_site: {
+                registration_mode: "RequireApplication",
+                enable_nsfw: true,
+                captcha_enabled: true,
+              },
+            },
+          }),
+      })
+      // 2nd server get_captcha -> valid
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        text: async () =>
+          JSON.stringify({
+            ok: {
+              uuid: "cap-123",
+              png: "iVBORw0KGgo=",
+            },
+          }),
+      });
+
+    vi.stubGlobal("fetch", fetchMock);
+    const config = await getRotatedSignupConfig({ startIndex: 0 });
+    expect(config.host).toBe("sh.itjust.works");
+    expect(config.captcha?.uuid).toBe("cap-123");
     vi.unstubAllGlobals();
   });
 });

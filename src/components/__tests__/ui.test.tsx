@@ -7,6 +7,7 @@ import {
   screen,
 } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { AuthModal } from "@/components/auth/AuthModal";
 import { OnboardingModal } from "@/components/auth/OnboardingModal";
 import { CommentItem } from "@/components/comments/CommentItem";
 import { CommentSection } from "@/components/comments/CommentSection";
@@ -647,5 +648,113 @@ describe("VoteControl & CommentSection interactions", () => {
       await screen.findByText(/This comment was deleted by the author/i)
     ).toBeInTheDocument();
     expect(screen.getByText("Nested reply content")).toBeInTheDocument();
+  });
+});
+
+describe("AuthModal signup validation & rotation", () => {
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+  });
+
+  it("shows validation error on Create Account click, passes after-host on Switch, and preserves server errors across CAPTCHA refresh", async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url.includes("/api/lemmy/auth/signup-config")) {
+        const isRotate = url.includes("rotate=1");
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            host: isRotate ? "sh.itjust.works" : "lemmy.world",
+            label: isRotate ? "sh.itjust.works" : "lemmy.world",
+            description: "Test server",
+            registrationMode: "RequireApplication",
+            requireEmailVerification: true,
+            applicationQuestion: "Answer here",
+            captchaEnabled: true,
+            captcha: {
+              uuid: isRotate ? "uuid-2" : "uuid-1",
+              png: "iVBORw0KGgo=",
+            },
+          }),
+        } as Response;
+      }
+      if (url.includes("/api/lemmy/auth/register")) {
+        return {
+          ok: false,
+          status: 400,
+          json: async () => ({
+            error: "Your verification answer is too short for this server's requirements.",
+          }),
+        } as Response;
+      }
+      return { ok: true, status: 200, json: async () => ({}) } as Response;
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    useAuthStore.setState({
+      user: null,
+      authModalOpen: true,
+      authModalTab: "signup",
+      pendingSubscriptions: [],
+      pendingHandle: null,
+    });
+
+    const qc = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+
+    render(
+      <QueryClientProvider client={qc}>
+        <AuthModal />
+      </QueryClientProvider>
+    );
+
+    const createBtn = await screen.findByRole("button", {
+      name: /Create Account/i,
+    });
+
+    // Clicking Create Account empty must show an explicit validation error, not silently fail
+    fireEvent.click(createBtn);
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      /valid email address/i
+    );
+
+    // Clicking Switch passes after=lemmy.world so rotation never skips hosts
+    fireEvent.click(screen.getByRole("button", { name: /Switch/i }));
+    await screen.findByText("sh.itjust.works");
+    const rotateCall = fetchMock.mock.calls.find(([u]) =>
+      String(u).includes("rotate=1")
+    );
+    expect(String(rotateCall?.[0])).toContain("after=lemmy.world");
+
+    // Fill valid fields and trigger server error; alert must stay visible during CAPTCHA refresh
+    fireEvent.change(screen.getByPlaceholderText("you@example.com"), {
+      target: { value: "tester@example.com" },
+    });
+    fireEvent.change(screen.getByPlaceholderText("Choose a username"), {
+      target: { value: "citrustest" },
+    });
+    fireEvent.change(screen.getByPlaceholderText("10+ characters"), {
+      target: { value: "supersecure123" },
+    });
+    fireEvent.change(screen.getByPlaceholderText("Repeat password"), {
+      target: { value: "supersecure123" },
+    });
+    fireEvent.change(
+      screen.getByPlaceholderText(/Write your response to the server prompt/i),
+      { target: { value: "short" } }
+    );
+    fireEvent.change(
+      screen.getByPlaceholderText("Type the characters shown above"),
+      { target: { value: "abcd" } }
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /Create Account/i }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      /verification answer is too short/i
+    );
   });
 });

@@ -235,15 +235,17 @@ export async function getRotatedSignupConfig(options?: {
         const capRes = await lemmyJsonFetch<RawCaptchaResponse>(
           candidate.host,
           "user/get_captcha",
-          { method: "GET", timeoutMs: 6000 }
+          { method: "GET", timeoutMs: 7500 }
         );
-        if (capRes.ok && capRes.data.ok?.uuid && capRes.data.ok?.png) {
-          captcha = {
-            uuid: capRes.data.ok.uuid,
-            png: capRes.data.ok.png,
-            wav: capRes.data.ok.wav,
-          };
+        if (!capRes.ok || !capRes.data.ok?.uuid || !capRes.data.ok?.png) {
+          // A broken/missing CAPTCHA makes registration impossible on this host; try next server
+          continue;
         }
+        captcha = {
+          uuid: capRes.data.ok.uuid,
+          png: capRes.data.ok.png,
+          wav: capRes.data.ok.wav,
+        };
       }
 
       return {

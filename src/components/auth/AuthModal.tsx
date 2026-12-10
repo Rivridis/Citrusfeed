@@ -14,7 +14,7 @@ import {
   Volume2,
   X,
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { MarkdownContent } from "@/components/common/MarkdownContent";
 import { SIGNUP_INSTANCES } from "@/config/instances";
 import type {
@@ -63,6 +63,14 @@ export function AuthModal() {
   const [rotateCount, setRotateCount] = useState(0);
   const [refreshCount, setRefreshCount] = useState(0);
   const [pinnedHost, setPinnedHost] = useState<string | undefined>(undefined);
+  const [afterHost, setAfterHost] = useState<string | undefined>(undefined);
+
+  const emailInputRef = useRef<HTMLInputElement>(null);
+  const usernameInputRef = useRef<HTMLInputElement>(null);
+  const signupPasswordInputRef = useRef<HTMLInputElement>(null);
+  const signupPasswordVerifyInputRef = useRef<HTMLInputElement>(null);
+  const answerInputRef = useRef<HTMLTextAreaElement>(null);
+  const captchaInputRef = useRef<HTMLInputElement>(null);
 
   const [email, setEmail] = useState("");
   const [username, setUsername] = useState("");
@@ -88,16 +96,20 @@ export function AuthModal() {
     isFetching: configLoading,
     error: configQueryError,
   } = useQuery<SignupInstanceMetadata>({
-    queryKey: ["signup-config", rotateCount, refreshCount, pinnedHost],
+    queryKey: ["signup-config", rotateCount, refreshCount, pinnedHost, afterHost],
     enabled: authModalOpen && authModalTab === "signup",
     staleTime: 0,
     gcTime: 0,
+    retry: false,
+    // Keep the form + any signup error mounted while refreshing CAPTCHA on the same host
+    placeholderData: (previousData) => (pinnedHost ? previousData : undefined),
     queryFn: async () => {
       const params = new URLSearchParams();
       if (pinnedHost) {
         params.set("host", pinnedHost);
       } else if (rotateCount > 0) {
         params.set("rotate", "1");
+        if (afterHost) params.set("after", afterHost);
       }
       const qs = params.toString();
       const res = await fetch(
@@ -117,21 +129,32 @@ export function AuthModal() {
     configQueryError instanceof Error ? configQueryError.message : null;
 
   const triggerRotateServer = () => {
+    setAfterHost(signupConfig?.host);
     setPinnedHost(undefined);
+    setSignupError(null);
     setCaptchaAnswer("");
     setRotateCount((c) => c + 1);
   };
 
   const triggerRefreshCaptcha = () => {
+    setAfterHost(undefined);
     setPinnedHost(signupConfig?.host);
     setCaptchaAnswer("");
     setRefreshCount((c) => c + 1);
   };
 
+  const handleCloseModal = () => {
+    setPendingResult(null);
+    closeAuthModal();
+  };
+
   useEffect(() => {
     if (!authModalOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") closeAuthModal();
+      if (e.key === "Escape") {
+        setPendingResult(null);
+        closeAuthModal();
+      }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
@@ -235,13 +258,75 @@ export function AuthModal() {
     }
   };
 
+  const failSignupValidation = (
+    message: string,
+    el?: HTMLElement | null
+  ): void => {
+    setSignupError(message);
+    if (el) {
+      el.focus();
+      el.scrollIntoView?.({ block: "nearest", behavior: "smooth" });
+    }
+  };
+
   const handleSignupSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!signupConfig) return;
-    if (signupPassword !== signupPasswordVerify) {
-      setSignupError("Passwords do not match.");
+    if (!signupConfig) {
+      setSignupError("Still loading server details. Please wait a moment.");
       return;
     }
+
+    const cleanEmail = email.trim();
+    if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      failSignupValidation(
+        "Please enter a valid email address.",
+        emailInputRef.current
+      );
+      return;
+    }
+    if (username.trim().length < 3) {
+      failSignupValidation(
+        "Username must be at least 3 characters.",
+        usernameInputRef.current
+      );
+      return;
+    }
+    if (signupPassword.length < 10) {
+      failSignupValidation(
+        "Password must be at least 10 characters.",
+        signupPasswordInputRef.current
+      );
+      return;
+    }
+    if (signupPassword !== signupPasswordVerify) {
+      failSignupValidation(
+        "Passwords do not match.",
+        signupPasswordVerifyInputRef.current
+      );
+      return;
+    }
+    if (
+      signupConfig.registrationMode === "RequireApplication" &&
+      !answer.trim()
+    ) {
+      failSignupValidation(
+        "Please answer the server verification question above.",
+        answerInputRef.current
+      );
+      return;
+    }
+    if (
+      signupConfig.captchaEnabled &&
+      signupConfig.captcha &&
+      !captchaAnswer.trim()
+    ) {
+      failSignupValidation(
+        "Please type the CAPTCHA characters shown above.",
+        captchaInputRef.current
+      );
+      return;
+    }
+
     setSignupError(null);
     setSignupLoading(true);
 
@@ -307,7 +392,7 @@ export function AuthModal() {
   return (
     <div
       className="fixed inset-0 z-50 bg-black/65 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 overflow-y-auto"
-      onClick={closeAuthModal}
+      onClick={handleCloseModal}
       role="dialog"
       aria-modal="true"
       aria-label="Account authentication"
@@ -339,7 +424,7 @@ export function AuthModal() {
             </div>
             <button
               type="button"
-              onClick={closeAuthModal}
+              onClick={handleCloseModal}
               aria-label="Close modal"
               className="p-2 -mr-1 -mt-1 rounded-full bg-[var(--bg-subtle)] hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] transition-colors"
             >
@@ -616,7 +701,7 @@ export function AuthModal() {
               </div>
             </div>
           ) : (
-            <form onSubmit={handleSignupSubmit} className="space-y-3.5">
+            <form onSubmit={handleSignupSubmit} noValidate className="space-y-3.5">
               {/* Rotated Instance Pill */}
               <div className="flex items-center justify-between gap-2 px-3.5 py-2 rounded-2xl bg-[var(--bg-subtle)]/75 border border-[var(--border-subtle)] text-xs">
                 <div className="flex items-center gap-2 min-w-0">
@@ -646,7 +731,7 @@ export function AuthModal() {
                   <Loader2 className="h-5 w-5 animate-spin text-[var(--accent)]" />
                   <span>Preparing signup form…</span>
                 </div>
-              ) : configError ? (
+              ) : configError && !signupConfig ? (
                 <div className="p-3.5 rounded-2xl bg-rose-500/10 text-xs text-rose-500 space-y-2">
                   <p>{configError}</p>
                   <button
@@ -664,6 +749,7 @@ export function AuthModal() {
                       Email (used to sign in)
                     </label>
                     <input
+                      ref={emailInputRef}
                       type="email"
                       required
                       value={email}
@@ -679,6 +765,7 @@ export function AuthModal() {
                       Username
                     </label>
                     <input
+                      ref={usernameInputRef}
                       type="text"
                       required
                       minLength={3}
@@ -696,6 +783,7 @@ export function AuthModal() {
                         Password
                       </label>
                       <input
+                        ref={signupPasswordInputRef}
                         type="password"
                         required
                         minLength={10}
@@ -711,6 +799,7 @@ export function AuthModal() {
                         Confirm Password
                       </label>
                       <input
+                        ref={signupPasswordVerifyInputRef}
                         type="password"
                         required
                         minLength={10}
@@ -739,6 +828,7 @@ export function AuthModal() {
                         </div>
                       )}
                       <textarea
+                        ref={answerInputRef}
                         required
                         rows={2}
                         value={answer}
@@ -796,12 +886,18 @@ export function AuthModal() {
                         </div>
                         <button
                           type="button"
+                          disabled={configLoading}
                           onClick={triggerRefreshCaptcha}
                           aria-label="Refresh CAPTCHA"
                           title="New CAPTCHA"
-                          className="p-3 rounded-2xl bg-[var(--bg-subtle)] hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] cursor-pointer"
+                          className="p-3 rounded-2xl bg-[var(--bg-subtle)] hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] cursor-pointer disabled:opacity-50"
                         >
-                          <RefreshCw className="h-4 w-4" />
+                          <RefreshCw
+                            className={cn(
+                              "h-4 w-4",
+                              configLoading && "animate-spin"
+                            )}
+                          />
                         </button>
                       </div>
                       {showAudio && signupConfig.captcha.wav && (
@@ -812,6 +908,7 @@ export function AuthModal() {
                         />
                       )}
                       <input
+                        ref={captchaInputRef}
                         type="text"
                         required
                         value={captchaAnswer}
@@ -826,9 +923,12 @@ export function AuthModal() {
                     </div>
                   )}
 
-                  {signupError && (
-                    <div className="p-3 rounded-2xl bg-rose-500/10 border border-rose-500/20 text-xs text-rose-500 font-medium">
-                      {signupError}
+                  {(signupError || configError) && (
+                    <div
+                      role="alert"
+                      className="p-3 rounded-2xl bg-rose-500/10 border border-rose-500/20 text-xs text-rose-500 font-medium"
+                    >
+                      {signupError || configError}
                     </div>
                   )}
 

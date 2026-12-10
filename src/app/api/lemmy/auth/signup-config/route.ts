@@ -7,12 +7,24 @@ import { getRotatedSignupConfig } from "@/lib/lemmy/auth-api";
 export async function GET(request: NextRequest) {
   const sp = request.nextUrl.searchParams;
   const preferredHost = sp.get("host")?.trim() || undefined;
+  const afterHost = sp.get("after")?.trim().toLowerCase() || undefined;
   const advance = sp.get("rotate") === "1";
 
   const cookieStore = await cookies();
   const currentIdx =
     Number(cookieStore.get(ROTATION_COOKIE_NAME)?.value ?? "0") || 0;
-  const startIndex = advance ? currentIdx + 1 : currentIdx;
+
+  let startIndex = currentIdx;
+  if (afterHost) {
+    const afterIdx = SIGNUP_INSTANCES.findIndex(
+      (i) => i.host.toLowerCase() === afterHost
+    );
+    if (afterIdx >= 0) {
+      startIndex = (afterIdx + 1) % SIGNUP_INSTANCES.length;
+    }
+  } else if (advance && cookieStore.get(ROTATION_COOKIE_NAME) === undefined) {
+    startIndex = 1;
+  }
 
   try {
     const config = await getRotatedSignupConfig({

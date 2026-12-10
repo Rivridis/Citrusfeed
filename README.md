@@ -55,7 +55,7 @@ Decentralized networks often overwhelm newcomers with `!community@instance.tld` 
 - **Deep Comment Trees**: Collapsible, indented nested discussion threads with OP badges, markdown formatting (`GFM`, `::: spoiler` blocks), and sanitized HTML.
 
 ### 🔐 Seamless Accounts & Multi-Server Login
-- **Email / Username Login & Rotation**: Supports signing in across multiple popular hubs (`lemmy.world`, `lemmy.zip`, `sh.itjust.works`, `lemmy.ca`) or any custom public instance host via expandable advanced options.
+- **Email / Username Login & Rotation**: Supports signing in across default hubs (`lemmy.world`, `sh.itjust.works`) or any custom public instance host via expandable advanced options.
 - **Conflict Resolution**: Automatically detects multi-instance matches and lets you pick the exact account cleanly.
 - **Guided Topic Onboarding**: Pick topics (`What are you into?`) and batch-subscribe to active communities right after signup.
 - **HTTP-Only Session Cookies**: Credentials and tokens stay server-side behind Next.js API routes.

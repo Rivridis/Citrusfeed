@@ -11,19 +11,9 @@ export const SIGNUP_INSTANCES: SignupInstanceConfig[] = [
     description: "Largest general community hub",
   },
   {
-    host: "lemmy.zip",
-    label: "lemmy.zip",
-    description: "Fast, friendly general community",
-  },
-  {
     host: "sh.itjust.works",
     label: "sh.itjust.works",
     description: "Active general discussion server",
-  },
-  {
-    host: "lemmy.ca",
-    label: "lemmy.ca",
-    description: "Popular general & regional hub",
   },
 ];
 
