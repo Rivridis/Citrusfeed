@@ -59,6 +59,7 @@ export interface RawLemmyPostView {
   community: RawLemmyCommunity;
   creator_is_moderator?: boolean;
   creator_is_admin?: boolean;
+  my_vote?: number;
   image_details?: {
     link: string;
     width?: number;
@@ -107,6 +108,7 @@ export interface RawLemmyCommentView {
   creator: RawLemmyPerson;
   creator_is_moderator?: boolean;
   creator_is_admin?: boolean;
+  my_vote?: number;
   counts: {
     comment_id: number;
     score: number;
@@ -161,6 +163,7 @@ export interface CleanAuthor {
   handle: string;
   displayName: string;
   avatar?: string;
+  actorId?: string;
   isBot?: boolean;
   isModerator?: boolean;
   isAdmin?: boolean;
@@ -168,6 +171,8 @@ export interface CleanAuthor {
 
 export interface FeedPost {
   id: number;
+  apId?: string;
+  sourceHost?: string;
   title: string;
   body?: string;
   publishedAt: string;
@@ -175,6 +180,7 @@ export interface FeedPost {
   pinned: boolean;
   locked: boolean;
   score: number;
+  myVote?: 1 | -1 | 0;
   commentsCount: number;
   community: {
     id: number;
@@ -192,9 +198,13 @@ export interface FeedPost {
 export interface CommentNode {
   id: number;
   postId: number;
+  apId?: string;
+  sourceHost?: string;
   content: string;
   publishedAt: string;
+  updatedAt?: string;
   score: number;
+  myVote?: 1 | -1 | 0;
   childCount: number;
   depth: number;
   removed: boolean;

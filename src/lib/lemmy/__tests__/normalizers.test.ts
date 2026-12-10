@@ -7,6 +7,8 @@ import {
   formatCommunityHandle,
   formatCompactNumber,
   normalizePost,
+  normalizeSingleComment,
+  normalizeVote,
   parseCommunitySearchQuery,
   rankSearchCommunities,
   resolveCommunityParam,
@@ -347,5 +349,53 @@ describe("rankSearchCommunities", () => {
 
     const byDirect = rankSearchCommunities(items, "indian", "indiana");
     expect(byDirect[0].slug).toBe("indiana");
+  });
+});
+
+describe("voting and comment normalization", () => {
+  it("normalizes my_vote, apId, sourceHost, and actorId cleanly", () => {
+    expect(normalizeVote(1)).toBe(1);
+    expect(normalizeVote(-1)).toBe(-1);
+    expect(normalizeVote(0)).toBe(0);
+    expect(normalizeVote(undefined)).toBeUndefined();
+
+    const single = normalizeSingleComment(
+      {
+        comment: {
+          id: 55,
+          creator_id: 9,
+          post_id: 101,
+          content: "Nice shot!",
+          removed: false,
+          published: "2026-01-01T12:00:00Z",
+          deleted: false,
+          ap_id: "https://lemmy.zip/comment/55",
+          path: "0.10.55",
+        },
+        creator: {
+          id: 9,
+          name: "alex",
+          published: "2024-01-01T00:00:00Z",
+          actor_id: "https://lemmy.zip/u/alex",
+        },
+        my_vote: 1,
+        counts: {
+          comment_id: 55,
+          score: 14,
+          upvotes: 15,
+          downvotes: 1,
+          published: "2026-01-01T12:00:00Z",
+          child_count: 0,
+        },
+      },
+      "lemmy.zip"
+    );
+
+    expect(single.id).toBe(55);
+    expect(single.myVote).toBe(1);
+    expect(single.apId).toBe("https://lemmy.zip/comment/55");
+    expect(single.sourceHost).toBe("lemmy.zip");
+    expect(single.depth).toBe(1);
+    expect(single.author.actorId).toBe("https://lemmy.zip/u/alex");
   });
 });

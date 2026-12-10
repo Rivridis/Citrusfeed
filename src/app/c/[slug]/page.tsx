@@ -3,6 +3,7 @@ import Link from "next/link";
 import { CommunityView } from "@/components/community/CommunityHeader";
 import { CommunityInfoPanel } from "@/components/community/CommunityInfoPanel";
 import { AppShell } from "@/components/layout/AppShell";
+import { getSession } from "@/lib/auth/session";
 import { getCommunityDetail, getFeedPosts } from "@/lib/lemmy/client";
 import { formatCommunityHandle } from "@/lib/lemmy/normalizers";
 
@@ -36,9 +37,16 @@ export default async function CommunityPage({
   > | null = null;
 
   try {
+    const session = await getSession();
     loaded = await Promise.all([
       getCommunityDetail(slug),
-      getFeedPosts({ communitySlug: slug, sort: "Hot" }),
+      getFeedPosts({
+        communitySlug: slug,
+        sort: "Hot",
+        auth: session
+          ? { jwt: session.jwt, instanceHost: session.instanceHost }
+          : undefined,
+      }),
     ]);
   } catch {
     loaded = null;

@@ -4,6 +4,14 @@ import { useIsFetching, useIsMutating } from "@tanstack/react-query";
 import { usePathname, useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 
+export function shouldTrackApiFetch(reqUrl: string, origin: string): boolean {
+  const isAppApi =
+    reqUrl.startsWith("/api/") || reqUrl.startsWith(`${origin}/api/`);
+  if (!isAppApi) return false;
+  if (reqUrl.includes("/api/lemmy/vote")) return false;
+  return true;
+}
+
 export function TopLoadingRibbonView({ active }: { active: boolean }) {
   const [progress, setProgress] = useState(0);
   const [visible, setVisible] = useState(false);
@@ -144,11 +152,8 @@ export function TopLoadingRibbon() {
           : input instanceof Request
             ? input.url
             : String(input);
-      const isAppApi =
-        reqUrl.startsWith("/api/") ||
-        reqUrl.startsWith(`${window.location.origin}/api/`);
 
-      if (!isAppApi) {
+      if (!shouldTrackApiFetch(reqUrl, window.location.origin)) {
         return origFetch(input, init);
       }
 

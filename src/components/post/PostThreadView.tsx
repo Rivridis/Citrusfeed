@@ -1,8 +1,6 @@
 "use client";
 
 import {
-  ArrowBigDown,
-  ArrowBigUp,
   ArrowLeft,
   Check,
   Info,
@@ -15,6 +13,7 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { CommentSection } from "@/components/comments/CommentSection";
 import { CommunityAvatar } from "@/components/common/CommunityAvatar";
+import { VoteControl } from "@/components/common/VoteControl";
 import { CommunityInfoPanel } from "@/components/community/CommunityInfoPanel";
 import { PostMediaPreview } from "@/components/feed/PostMediaPreview";
 import {
@@ -125,16 +124,15 @@ export function PostThreadView({ data }: { data: PostDetailData }) {
 
         {/* Action Bar */}
         <div className="mt-4 flex items-center gap-2 flex-wrap">
-          <div
-            className="inline-flex items-center rounded-full bg-[var(--bg-subtle)] h-8 px-2.5 gap-1.5"
-            title="Read-only score"
-          >
-            <ArrowBigUp className="h-4 w-4 text-[var(--text-secondary)]" />
-            <span className="text-xs font-bold tabular-nums">
-              {formatCompactNumber(post.score)}
-            </span>
-            <ArrowBigDown className="h-4 w-4 text-[var(--text-secondary)]" />
-          </div>
+          <VoteControl
+            kind="post"
+            id={post.id}
+            initialScore={post.score}
+            initialVote={post.myVote}
+            apId={post.apId}
+            sourceHost={post.sourceHost}
+            variant="pill"
+          />
 
           <div className="inline-flex items-center gap-1.5 h-8 px-3 rounded-full bg-[var(--bg-subtle)] text-xs font-semibold">
             <MessageSquare className="h-3.5 w-3.5 text-[var(--text-secondary)]" />
@@ -163,6 +161,9 @@ export function PostThreadView({ data }: { data: PostDetailData }) {
 
       <CommentSection
         postId={post.id}
+        postApId={post.apId}
+        sourceHost={post.sourceHost}
+        postLocked={post.locked}
         postAuthorId={post.author.id}
         initialComments={comments}
         commentsCount={post.commentsCount}

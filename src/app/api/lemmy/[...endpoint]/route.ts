@@ -58,8 +58,7 @@ export async function GET(
             : listingParam === "Subscribed"
               ? "Subscribed"
               : "Popular";
-        const session =
-          listing === "Subscribed" ? await getSession() : null;
+        const session = await getSession();
         const data = await getFeedPosts({
           listing: listing === "Subscribed" && !session ? "Popular" : listing,
           sort: parseFeedSort(sp.get("sort")),
@@ -82,11 +81,15 @@ export async function GET(
             { status: 400 }
           );
         }
+        const session = await getSession();
         const data = await getTopicFeed({
           topicSlug,
           sort: parseFeedSort(sp.get("sort")),
           topPeriod: parseTopPeriod(sp.get("topPeriod")),
           pageCursor: sp.get("cursor") ?? undefined,
+          auth: session
+            ? { jwt: session.jwt, instanceHost: session.instanceHost }
+            : undefined,
         });
         return NextResponse.json(data);
       }
@@ -99,9 +102,13 @@ export async function GET(
             { status: 400 }
           );
         }
+        const session = await getSession();
         const data = await getPostDetail({
           postId,
           commentSort: parseCommentSort(sp.get("sort")),
+          auth: session
+            ? { jwt: session.jwt, instanceHost: session.instanceHost }
+            : undefined,
         });
         return NextResponse.json(data);
       }

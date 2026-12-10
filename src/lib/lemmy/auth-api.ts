@@ -7,10 +7,18 @@ import {
   extractHost,
   formatAuthorHandle,
   formatCommunityHandle,
+  normalizeSingleComment,
+  normalizeVote,
   stripDomain,
   toCommunitySlug,
 } from "./normalizers";
-import type { RawLemmyCommunity, RawLemmyPerson } from "./types";
+import type {
+  CommentNode,
+  RawLemmyCommentView,
+  RawLemmyCommunity,
+  RawLemmyPerson,
+  RawLemmyPostView,
+} from "./types";
 
 export interface PublicUserProfile {
   id: number;
@@ -101,6 +109,11 @@ function friendlyLemmyError(
       "Signups are temporarily closed on this server. Click Switch to try another server.",
     rate_limit_error: "Too many attempts. Please wait a moment and try again.",
     couldnt_find_community: "Could not locate that community right now.",
+    downvotes_are_disabled: "Downvotes are disabled on this server.",
+    post_is_locked: "Comments are locked on this post.",
+    couldnt_find_post: "Could not locate that post on your server.",
+    couldnt_find_comment: "Could not locate that comment on your server.",
+    no_comment_edit_allowed: "You can only edit or delete your own comments.",
   };
 
   const mapped = map[cleanCode];
@@ -583,4 +596,269 @@ export async function followCommunityOnInstance(params: {
     nsfw: Boolean(finalCommunity.nsfw),
     lemmyName: `${name}@${host}`,
   };
+}
+
+interface RawResolveContentRes {
+  post?: { post?: { id: number } };
+  comment?: { comment?: { id: number } };
+}
+
+const resolvedObjectIdCache = new Map<string, number>();
+
+async function resolveLocalObjectId(params: {
+  instanceHost: string;
+  jwt: string;
+  kind: "post" | "comment";
+  id: number;
+  apId?: string;
+  sourceHost?: string;
+}): Promise<number> {
+  const { instanceHost, jwt, kind, id, apId, sourceHost } = params;
+  if (!apId || (sourceHost && sourceHost.toLowerCase() === instanceHost.toLowerCase())) {
+    return id;
+  }
+
+  const cacheKey = `${instanceHost}:${kind}:${apId}`;
+  const cached = resolvedObjectIdCache.get(cacheKey);
+  if (cached) return cached;
+
+  try {
+    const resolved = await lemmyJsonFetch<RawResolveContentRes>(
+      instanceHost,
+      `resolve_object?q=${encodeURIComponent(apId)}`,
+      { method: "GET", headers: { Authorization: `Bearer ${jwt}` } }
+    );
+    const localId =
+      kind === "post"
+        ? resolved.data.post?.post?.id
+        : resolved.data.comment?.comment?.id;
+
+    if (typeof localId === "number" && localId > 0) {
+      if (resolvedObjectIdCache.size > 400) {
+        const oldest = resolvedObjectIdCache.keys().next().value;
+        if (oldest) resolvedObjectIdCache.delete(oldest);
+      }
+      resolvedObjectIdCache.set(cacheKey, localId);
+      return localId;
+    }
+  } catch {
+    // Fall back to direct ID if resolve_object fails
+  }
+
+  return id;
+}
+
+export async function voteOnInstance(params: {
+  instanceHost: string;
+  jwt: string;
+  kind: "post" | "comment";
+  id: number;
+  score: -1 | 0 | 1;
+  apId?: string;
+  sourceHost?: string;
+}): Promise<{ score: number; myVote: -1 | 0 | 1 }> {
+  const { instanceHost, jwt, kind, id, score, apId, sourceHost } = params;
+  const localId = await resolveLocalObjectId({
+    instanceHost,
+    jwt,
+    kind,
+    id,
+    apId,
+    sourceHost,
+  });
+
+  if (kind === "post") {
+    const res = await lemmyJsonFetch<{ post_view?: RawLemmyPostView }>(
+      instanceHost,
+      "post/like",
+      {
+        method: "POST",
+        headers: { Authorization: `Bearer ${jwt}` },
+        body: JSON.stringify({ post_id: localId, score }),
+      }
+    );
+    if (!res.ok || !res.data.post_view) {
+      throw new Error(
+        friendlyLemmyError(res.data.error ?? "", "Could not save vote.", res.data.message)
+      );
+    }
+    return {
+      score: res.data.post_view.counts.score,
+      myVote: normalizeVote(res.data.post_view.my_vote) ?? score,
+    };
+  }
+
+  const res = await lemmyJsonFetch<{ comment_view?: RawLemmyCommentView }>(
+    instanceHost,
+    "comment/like",
+    {
+      method: "POST",
+      headers: { Authorization: `Bearer ${jwt}` },
+      body: JSON.stringify({ comment_id: localId, score }),
+    }
+  );
+  if (!res.ok || !res.data.comment_view) {
+    throw new Error(
+      friendlyLemmyError(res.data.error ?? "", "Could not save vote.", res.data.message)
+    );
+  }
+  return {
+    score: res.data.comment_view.counts.score,
+    myVote: normalizeVote(res.data.comment_view.my_vote) ?? score,
+  };
+}
+
+export async function createCommentOnInstance(params: {
+  instanceHost: string;
+  jwt: string;
+  postId: number;
+  parentId?: number;
+  content: string;
+  postApId?: string;
+  parentApId?: string;
+  sourceHost?: string;
+}): Promise<CommentNode> {
+  const {
+    instanceHost,
+    jwt,
+    postId,
+    parentId,
+    content,
+    postApId,
+    parentApId,
+    sourceHost,
+  } = params;
+
+  const localPostId = await resolveLocalObjectId({
+    instanceHost,
+    jwt,
+    kind: "post",
+    id: postId,
+    apId: postApId,
+    sourceHost,
+  });
+
+  const localParentId = parentId
+    ? await resolveLocalObjectId({
+        instanceHost,
+        jwt,
+        kind: "comment",
+        id: parentId,
+        apId: parentApId,
+        sourceHost,
+      })
+    : undefined;
+
+  const res = await lemmyJsonFetch<{ comment_view?: RawLemmyCommentView }>(
+    instanceHost,
+    "comment",
+    {
+      method: "POST",
+      headers: { Authorization: `Bearer ${jwt}` },
+      body: JSON.stringify({
+        post_id: localPostId,
+        content,
+        ...(localParentId ? { parent_id: localParentId } : {}),
+      }),
+    }
+  );
+
+  if (!res.ok || !res.data.comment_view) {
+    throw new Error(
+      friendlyLemmyError(
+        res.data.error ?? "",
+        "Could not post comment.",
+        res.data.message
+      )
+    );
+  }
+
+  return normalizeSingleComment(res.data.comment_view, instanceHost);
+}
+
+export async function editCommentOnInstance(params: {
+  instanceHost: string;
+  jwt: string;
+  commentId: number;
+  content: string;
+  apId?: string;
+  sourceHost?: string;
+}): Promise<CommentNode> {
+  const { instanceHost, jwt, commentId, content, apId, sourceHost } = params;
+  const localCommentId = await resolveLocalObjectId({
+    instanceHost,
+    jwt,
+    kind: "comment",
+    id: commentId,
+    apId,
+    sourceHost,
+  });
+
+  const res = await lemmyJsonFetch<{ comment_view?: RawLemmyCommentView }>(
+    instanceHost,
+    "comment",
+    {
+      method: "PUT",
+      headers: { Authorization: `Bearer ${jwt}` },
+      body: JSON.stringify({
+        comment_id: localCommentId,
+        content,
+      }),
+    }
+  );
+
+  if (!res.ok || !res.data.comment_view) {
+    throw new Error(
+      friendlyLemmyError(
+        res.data.error ?? "",
+        "Could not update comment.",
+        res.data.message
+      )
+    );
+  }
+
+  return normalizeSingleComment(res.data.comment_view, instanceHost);
+}
+
+export async function deleteCommentOnInstance(params: {
+  instanceHost: string;
+  jwt: string;
+  commentId: number;
+  apId?: string;
+  sourceHost?: string;
+}): Promise<CommentNode> {
+  const { instanceHost, jwt, commentId, apId, sourceHost } = params;
+  const localCommentId = await resolveLocalObjectId({
+    instanceHost,
+    jwt,
+    kind: "comment",
+    id: commentId,
+    apId,
+    sourceHost,
+  });
+
+  const res = await lemmyJsonFetch<{ comment_view?: RawLemmyCommentView }>(
+    instanceHost,
+    "comment/delete",
+    {
+      method: "POST",
+      headers: { Authorization: `Bearer ${jwt}` },
+      body: JSON.stringify({
+        comment_id: localCommentId,
+        deleted: true,
+      }),
+    }
+  );
+
+  if (!res.ok || !res.data.comment_view) {
+    throw new Error(
+      friendlyLemmyError(
+        res.data.error ?? "",
+        "Could not delete comment.",
+        res.data.message
+      )
+    );
+  }
+
+  return normalizeSingleComment(res.data.comment_view, instanceHost);
 }

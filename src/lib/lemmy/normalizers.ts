@@ -230,12 +230,24 @@ export function detectPostMedia(view: RawLemmyPostView): PostMedia {
   };
 }
 
-export function normalizePost(view: RawLemmyPostView): FeedPost {
+export function normalizeVote(raw?: number): 1 | -1 | 0 | undefined {
+  if (raw === 1) return 1;
+  if (raw === -1) return -1;
+  if (raw === 0) return 0;
+  return undefined;
+}
+
+export function normalizePost(
+  view: RawLemmyPostView,
+  sourceHost?: string
+): FeedPost {
   const { post, creator, community, counts } = view;
   const slug = toCommunitySlug(community);
 
   return {
     id: post.id,
+    apId: post.ap_id,
+    sourceHost,
     title: post.name,
     body: cleanCrosspostBody(post.body),
     publishedAt: post.published,
@@ -243,6 +255,7 @@ export function normalizePost(view: RawLemmyPostView): FeedPost {
     pinned: Boolean(post.featured_community || post.featured_local),
     locked: Boolean(post.locked),
     score: counts.score,
+    myVote: normalizeVote(view.my_vote),
     commentsCount: counts.comments,
     community: {
       id: community.id,
@@ -258,6 +271,7 @@ export function normalizePost(view: RawLemmyPostView): FeedPost {
       handle: formatAuthorHandle(creator.name),
       displayName: creator.display_name || stripDomain(creator.name),
       avatar: creator.avatar,
+      actorId: creator.actor_id,
       isBot: creator.bot_account,
       isModerator: view.creator_is_moderator,
       isAdmin: view.creator_is_admin,
@@ -291,50 +305,64 @@ export function normalizeCommunity(
   };
 }
 
+export function normalizeSingleComment(
+  view: RawLemmyCommentView,
+  sourceHost?: string
+): CommentNode {
+  const { comment, creator, counts } = view;
+  const segments = comment.path.split(".").filter(Boolean);
+  const depth = Math.max(0, segments.length - 2);
+
+  return {
+    id: comment.id,
+    postId: comment.post_id,
+    apId: comment.ap_id,
+    sourceHost,
+    content: comment.removed
+      ? "*[This comment was removed by moderators]*"
+      : comment.deleted
+        ? "*[This comment was deleted by the author]*"
+        : comment.content,
+    publishedAt: comment.published,
+    updatedAt: comment.updated,
+    score: counts.score,
+    myVote: normalizeVote(view.my_vote),
+    childCount: counts.child_count,
+    depth,
+    removed: Boolean(comment.removed),
+    deleted: Boolean(comment.deleted),
+    distinguished: Boolean(comment.distinguished),
+    author: {
+      id: creator.id,
+      handle: comment.deleted
+        ? "deleted"
+        : formatAuthorHandle(creator.name),
+      displayName: comment.deleted
+        ? "deleted"
+        : creator.display_name || stripDomain(creator.name),
+      avatar: comment.deleted ? undefined : creator.avatar,
+      actorId: comment.deleted ? undefined : creator.actor_id,
+      isBot: creator.bot_account,
+      isModerator: view.creator_is_moderator,
+      isAdmin: view.creator_is_admin,
+    },
+    children: [],
+  };
+}
+
 /**
  * Reconstructs a nested Reddit-style comment tree from Lemmy's flat array
  * using the PostgreSQL ltree `path` string (e.g. "0.123.456").
  */
-export function buildCommentTree(views: RawLemmyCommentView[]): CommentNode[] {
+export function buildCommentTree(
+  views: RawLemmyCommentView[],
+  sourceHost?: string
+): CommentNode[] {
   const nodeMap = new Map<number, CommentNode>();
   const roots: CommentNode[] = [];
 
   for (const view of views) {
-    const { comment, creator, counts } = view;
-    const segments = comment.path.split(".").filter(Boolean);
-    const depth = Math.max(0, segments.length - 2);
-
-    const node: CommentNode = {
-      id: comment.id,
-      postId: comment.post_id,
-      content: comment.removed
-        ? "*[This comment was removed by moderators]*"
-        : comment.deleted
-          ? "*[This comment was deleted by the author]*"
-          : comment.content,
-      publishedAt: comment.published,
-      score: counts.score,
-      childCount: counts.child_count,
-      depth,
-      removed: Boolean(comment.removed),
-      deleted: Boolean(comment.deleted),
-      distinguished: Boolean(comment.distinguished),
-      author: {
-        id: creator.id,
-        handle: comment.deleted
-          ? "deleted"
-          : formatAuthorHandle(creator.name),
-        displayName: comment.deleted
-          ? "deleted"
-          : creator.display_name || stripDomain(creator.name),
-        avatar: comment.deleted ? undefined : creator.avatar,
-        isBot: creator.bot_account,
-        isModerator: view.creator_is_moderator,
-        isAdmin: view.creator_is_admin,
-      },
-      children: [],
-    };
-
+    const node = normalizeSingleComment(view, sourceHost);
     nodeMap.set(node.id, node);
   }
 

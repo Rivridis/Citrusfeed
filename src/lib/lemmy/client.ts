@@ -164,6 +164,8 @@ export async function getFeedPosts(options: {
     ? resolveCommunityParam(communitySlug)
     : undefined;
 
+  const sourceHost = auth?.instanceHost ?? extractHost(getGatewayUrl());
+
   if (listing === "Subscribed" && auth && !communityName) {
     const data = await fetchWithAuthOrGateway<RawPostListResponse>(
       "post/list",
@@ -181,23 +183,35 @@ export async function getFeedPosts(options: {
     return {
       posts: (data.posts ?? [])
         .filter((p) => !p.post.removed && !p.post.deleted)
-        .map(normalizePost),
+        .map((p) => normalizePost(p, sourceHost)),
       nextPage: data.next_page,
     };
   }
 
-  const data = await fetchLemmy<RawPostListResponse>("post/list", {
-    type_: communityName ? "All" : listing === "Popular" ? "Local" : "All",
-    sort: resolveLemmySort(sort, topPeriod),
-    community_name: communityName,
-    show_nsfw: "true",
-    page_cursor: pageCursor,
-    limit,
-  });
+  const data = await fetchWithAuthOrGateway<RawPostListResponse>(
+    "post/list",
+    {
+      type_: communityName
+        ? "All"
+        : listing === "Popular"
+          ? !auth || auth.instanceHost === "lemmy.world"
+            ? "Local"
+            : "All"
+          : "All",
+      sort: resolveLemmySort(sort, topPeriod),
+      community_name: communityName,
+      show_nsfw: "true",
+      page_cursor: pageCursor,
+      limit,
+    },
+    auth,
+    30,
+    10_000
+  );
 
   const posts = (data.posts ?? [])
     .filter((p) => !p.post.removed && !p.post.deleted)
-    .map(normalizePost);
+    .map((p) => normalizePost(p, sourceHost));
 
   return {
     posts,
@@ -250,6 +264,7 @@ export async function getTopicFeed(options: {
   sort?: FeedSort;
   topPeriod?: TopPeriod;
   pageCursor?: string;
+  auth?: { jwt: string; instanceHost: string };
 }): Promise<FeedPage> {
   const topic = findTopicBySlug(options.topicSlug);
   if (!topic) {
@@ -258,6 +273,7 @@ export async function getTopicFeed(options: {
 
   const sort = options.sort ?? "Hot";
   const topPeriod = options.topPeriod ?? "TopDay";
+  const sourceHost = options.auth?.instanceHost ?? extractHost(getGatewayUrl());
   const prevCursors = decodeTopicCursors(options.pageCursor);
   const nextCursors: TopicCursorMap = {};
 
@@ -267,14 +283,20 @@ export async function getTopicFeed(options: {
       if (prevCursors && prevCursors[c.lemmyName] === null) {
         return { lemmyName: c.lemmyName, posts: [], next_page: null };
       }
-      const res = await fetchLemmy<RawPostListResponse>("post/list", {
-        type_: "All",
-        sort: resolveLemmySort(sort, topPeriod),
-        community_name: c.lemmyName,
-        show_nsfw: "true",
-        page_cursor: prevCursors?.[c.lemmyName] ?? undefined,
-        limit: 8,
-      });
+      const res = await fetchWithAuthOrGateway<RawPostListResponse>(
+        "post/list",
+        {
+          type_: "All",
+          sort: resolveLemmySort(sort, topPeriod),
+          community_name: c.lemmyName,
+          show_nsfw: "true",
+          page_cursor: prevCursors?.[c.lemmyName] ?? undefined,
+          limit: 8,
+        },
+        options.auth,
+        30,
+        10_000
+      );
       return {
         lemmyName: c.lemmyName,
         posts: res.posts ?? [],
@@ -293,7 +315,7 @@ export async function getTopicFeed(options: {
       if (raw.post.removed || raw.post.deleted) continue;
       if (seen.has(raw.post.id)) continue;
       seen.add(raw.post.id);
-      merged.push(normalizePost(raw));
+      merged.push(normalizePost(raw, sourceHost));
     }
   }
 
@@ -315,8 +337,47 @@ interface RawCommentListResponse {
 export async function getPostDetail(options: {
   postId: number;
   commentSort?: CommentSort;
+  auth?: { jwt: string; instanceHost: string };
 }): Promise<PostDetailData> {
-  const { postId, commentSort = "Top" } = options;
+  const { postId, commentSort = "Top", auth } = options;
+  const gatewayHost = extractHost(getGatewayUrl());
+
+  if (auth) {
+    try {
+      const [postRes, commentRes] = await Promise.all([
+        fetchWithAuthOrGateway<RawPostResponse>(
+          "post",
+          { id: postId },
+          auth,
+          15,
+          10_000
+        ),
+        fetchWithAuthOrGateway<RawCommentListResponse>(
+          "comment/list",
+          {
+            post_id: postId,
+            sort: commentSort,
+            max_depth: 10,
+            limit: 300,
+          },
+          auth,
+          15,
+          10_000
+        ),
+      ]);
+
+      return {
+        post: normalizePost(postRes.post_view, auth.instanceHost),
+        community: normalizeCommunity(postRes.community_view),
+        comments: buildCommentTree(
+          commentRes.comments ?? [],
+          auth.instanceHost
+        ),
+      };
+    } catch {
+      // Cross-instance post links might reference a gateway post ID; fall back cleanly
+    }
+  }
 
   const [postRes, commentRes] = await Promise.all([
     fetchLemmy<RawPostResponse>("post", { id: postId }, 20),
@@ -333,9 +394,9 @@ export async function getPostDetail(options: {
   ]);
 
   return {
-    post: normalizePost(postRes.post_view),
+    post: normalizePost(postRes.post_view, gatewayHost),
     community: normalizeCommunity(postRes.community_view),
-    comments: buildCommentTree(commentRes.comments ?? []),
+    comments: buildCommentTree(commentRes.comments ?? [], gatewayHost),
   };
 }
 
@@ -844,7 +905,12 @@ export async function searchAll(options: {
       if (extractHost(p.community.actor_id) === "lemmynsfw.com") continue;
       if (seenPostIds.has(p.post.id)) continue;
       seenPostIds.add(p.post.id);
-      posts.push(normalizePost(p));
+      posts.push(
+        normalizePost(
+          p,
+          options.auth?.instanceHost ?? extractHost(getGatewayUrl())
+        )
+      );
     }
   }
 

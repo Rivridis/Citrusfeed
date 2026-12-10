@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { PostFeed } from "@/components/feed/PostFeed";
 import { AppShell } from "@/components/layout/AppShell";
+import { getSession } from "@/lib/auth/session";
 import { getFeedPosts, raceWithTimeout } from "@/lib/lemmy/client";
 import type { FeedPage } from "@/lib/lemmy/types";
 
@@ -11,8 +12,15 @@ export const metadata: Metadata = {
 };
 
 export default async function PopularFeedPage() {
+  const session = await getSession();
   const initialPage: FeedPage | undefined = await raceWithTimeout(
-    getFeedPosts({ listing: "Popular", sort: "Hot" }),
+    getFeedPosts({
+      listing: "Popular",
+      sort: "Hot",
+      auth: session
+        ? { jwt: session.jwt, instanceHost: session.instanceHost }
+        : undefined,
+    }),
     350
   );
 

@@ -1,8 +1,6 @@
 "use client";
 
 import {
-  ArrowBigDown,
-  ArrowBigUp,
   Check,
   MessageSquare,
   Pin,
@@ -12,6 +10,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { CommunityAvatar } from "@/components/common/CommunityAvatar";
+import { VoteControl } from "@/components/common/VoteControl";
 import {
   formatCompactNumber,
   formatRelativeTime,
@@ -28,7 +27,6 @@ export function PostCard({
 }) {
   const router = useRouter();
   const [copied, setCopied] = useState(false);
-  const [voteNotice, setVoteNotice] = useState(false);
 
   const postUrl = `/post/${post.id}`;
 
@@ -54,13 +52,6 @@ export function PostCard({
       setCopied(true);
       setTimeout(() => setCopied(false), 1800);
     }
-  };
-
-  const handleReadOnlyVote = (e: React.MouseEvent) => {
-    e.preventDefault();
-    e.stopPropagation();
-    setVoteNotice(true);
-    setTimeout(() => setVoteNotice(false), 2000);
   };
 
   const handleCardNavigation = (e: React.MouseEvent<HTMLDivElement>) => {
@@ -123,30 +114,15 @@ export function PostCard({
 
       {/* Action Pills */}
       <div className="mt-3 flex items-center gap-2 flex-wrap">
-        <div
-          className="inline-flex items-center rounded-full bg-[var(--bg-subtle)] text-[var(--text-primary)] h-8 relative"
-          title="Read-only score"
-        >
-          <button
-            type="button"
-            onClick={handleReadOnlyVote}
-            aria-label="Upvote (read-only preview)"
-            className="h-full px-2 rounded-l-full hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] hover:text-[var(--accent)] transition-colors"
-          >
-            <ArrowBigUp className="h-4 w-4" />
-          </button>
-          <span className="text-xs font-bold px-0.5 tabular-nums">
-            {formatCompactNumber(post.score)}
-          </span>
-          <button
-            type="button"
-            onClick={handleReadOnlyVote}
-            aria-label="Downvote (read-only preview)"
-            className="h-full px-2 rounded-r-full hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] hover:text-indigo-500 transition-colors"
-          >
-            <ArrowBigDown className="h-4 w-4" />
-          </button>
-        </div>
+        <VoteControl
+          kind="post"
+          id={post.id}
+          initialScore={post.score}
+          initialVote={post.myVote}
+          apId={post.apId}
+          sourceHost={post.sourceHost}
+          variant="pill"
+        />
 
         <Link
           href={postUrl}
@@ -176,12 +152,6 @@ export function PostCard({
             </>
           )}
         </button>
-
-        {voteNotice && (
-          <span className="text-[11px] text-[var(--text-muted)] animate-pulse">
-            Read-only mode
-          </span>
-        )}
       </div>
     </article>
   );

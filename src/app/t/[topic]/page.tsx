@@ -6,6 +6,7 @@ import { TopicIcon } from "@/components/common/TopicIcon";
 import { PostFeed } from "@/components/feed/PostFeed";
 import { AppShell } from "@/components/layout/AppShell";
 import { findTopicBySlug } from "@/config/topics";
+import { getSession } from "@/lib/auth/session";
 import { getTopicFeed } from "@/lib/lemmy/client";
 import type { FeedPage } from "@/lib/lemmy/types";
 import { cn } from "@/lib/utils";
@@ -35,7 +36,14 @@ export default async function TopicFeedPage({
 
   let initialPage: FeedPage | undefined;
   try {
-    initialPage = await getTopicFeed({ topicSlug: topic.slug, sort: "Hot" });
+    const session = await getSession();
+    initialPage = await getTopicFeed({
+      topicSlug: topic.slug,
+      sort: "Hot",
+      auth: session
+        ? { jwt: session.jwt, instanceHost: session.instanceHost }
+        : undefined,
+    });
   } catch {
     initialPage = undefined;
   }

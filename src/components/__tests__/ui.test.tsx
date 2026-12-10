@@ -9,15 +9,20 @@ import {
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { OnboardingModal } from "@/components/auth/OnboardingModal";
 import { CommentItem } from "@/components/comments/CommentItem";
+import { CommentSection } from "@/components/comments/CommentSection";
 import {
   AdultConfirmModal,
   UNDER_18_REDIRECT_URL,
 } from "@/components/common/AdultConfirmModal";
 import { MarkdownContent } from "@/components/common/MarkdownContent";
+import { VoteControl } from "@/components/common/VoteControl";
 import { SubscribeButton } from "@/components/community/SubscribeButton";
 import { HomeFeedClient } from "@/components/feed/HomeFeedClient";
 import { PostCard } from "@/components/feed/PostCard";
-import { TopLoadingRibbonView } from "@/components/layout/TopLoadingRibbon";
+import {
+  shouldTrackApiFetch,
+  TopLoadingRibbonView,
+} from "@/components/layout/TopLoadingRibbon";
 import type { CommentNode, FeedPost } from "@/lib/lemmy/types";
 import { useAuthStore } from "@/stores/auth";
 import { usePreferencesStore } from "@/stores/preferences";
@@ -331,6 +336,24 @@ describe("TopLoadingRibbonView", () => {
       screen.queryByRole("progressbar", { name: /Loading/i })
     ).not.toBeInTheDocument();
   });
+
+  it("excludes upvote/downvote requests while keeping other /api calls tracked", () => {
+    expect(shouldTrackApiFetch("/api/lemmy/vote", "http://localhost:3000")).toBe(
+      false
+    );
+    expect(
+      shouldTrackApiFetch(
+        "http://localhost:3000/api/lemmy/vote",
+        "http://localhost:3000"
+      )
+    ).toBe(false);
+    expect(
+      shouldTrackApiFetch("/api/lemmy/comments", "http://localhost:3000")
+    ).toBe(true);
+    expect(
+      shouldTrackApiFetch("/api/lemmy/posts?listing=Popular", "http://localhost:3000")
+    ).toBe(true);
+  });
 });
 
 describe("HomeFeedClient hydration", () => {
@@ -390,5 +413,231 @@ describe("HomeFeedClient hydration", () => {
 
     expect(screen.getByText("Subscribed SSR Post")).toBeInTheDocument();
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+});
+
+describe("VoteControl & CommentSection interactions", () => {
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+  });
+
+  it("opens login modal on vote when signed out, and updates score optimistically when signed in", async () => {
+    useAuthStore.setState({ user: null, authModalOpen: false });
+    render(
+      <VoteControl
+        kind="post"
+        id={101}
+        initialScore={10}
+        initialVote={0}
+      />
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Upvote" }));
+    expect(useAuthStore.getState().authModalOpen).toBe(true);
+
+    cleanup();
+    useAuthStore.setState({
+      user: {
+        id: 5,
+        username: "tester",
+        handle: "tester",
+        displayName: "Tester",
+        instanceHost: "lemmy.world",
+        fullHandle: "tester@lemmy.world",
+      },
+    });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue({
+        ok: true,
+        json: async () => ({ score: 11, myVote: 1 }),
+      })
+    );
+
+    render(
+      <VoteControl
+        kind="post"
+        id={101}
+        initialScore={10}
+        initialVote={0}
+        sourceHost="lemmy.world"
+      />
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Upvote" }));
+    expect(screen.getByText("11")).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Upvote" })
+    ).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("creates, replies, edits, and deletes own comments cleanly", async () => {
+    useAuthStore.setState({
+      user: {
+        id: 5,
+        username: "tester",
+        handle: "tester",
+        displayName: "Tester",
+        instanceHost: "lemmy.world",
+        fullHandle: "tester@lemmy.world",
+      },
+    });
+
+    const fetchMock = vi
+      .fn()
+      // POST root comment
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          comment: {
+            id: 201,
+            postId: 101,
+            sourceHost: "lemmy.world",
+            content: "First new comment",
+            publishedAt: "2026-01-01T12:00:00Z",
+            score: 1,
+            myVote: 1,
+            childCount: 0,
+            depth: 0,
+            removed: false,
+            deleted: false,
+            distinguished: false,
+            author: {
+              id: 5,
+              handle: "tester",
+              displayName: "Tester",
+              actorId: "https://lemmy.world/u/tester",
+            },
+            children: [],
+          },
+        }),
+      })
+      // POST nested reply
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          comment: {
+            id: 202,
+            postId: 101,
+            sourceHost: "lemmy.world",
+            content: "Nested reply content",
+            publishedAt: "2026-01-01T12:01:00Z",
+            score: 1,
+            myVote: 1,
+            childCount: 0,
+            depth: 1,
+            removed: false,
+            deleted: false,
+            distinguished: false,
+            author: {
+              id: 5,
+              handle: "tester",
+              displayName: "Tester",
+              actorId: "https://lemmy.world/u/tester",
+            },
+            children: [],
+          },
+        }),
+      })
+      // PATCH edit comment
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          comment: {
+            id: 201,
+            postId: 101,
+            sourceHost: "lemmy.world",
+            content: "Edited comment text",
+            publishedAt: "2026-01-01T12:00:00Z",
+            score: 1,
+            myVote: 1,
+            childCount: 0,
+            depth: 0,
+            removed: false,
+            deleted: false,
+            distinguished: false,
+            author: {
+              id: 5,
+              handle: "tester",
+              displayName: "Tester",
+              actorId: "https://lemmy.world/u/tester",
+            },
+            children: [],
+          },
+        }),
+      })
+      // DELETE comment
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          comment: {
+            id: 201,
+            postId: 101,
+            sourceHost: "lemmy.world",
+            content: "*[This comment was deleted by the author]*",
+            publishedAt: "2026-01-01T12:00:00Z",
+            score: 1,
+            childCount: 0,
+            depth: 0,
+            removed: false,
+            deleted: true,
+            distinguished: false,
+            author: {
+              id: 5,
+              handle: "deleted",
+              displayName: "deleted",
+            },
+            children: [],
+          },
+        }),
+      });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const qc = new QueryClient();
+    render(
+      <QueryClientProvider client={qc}>
+        <CommentSection
+          postId={101}
+          postAuthorId={99}
+          sourceHost="lemmy.world"
+          initialComments={[]}
+          commentsCount={0}
+        />
+      </QueryClientProvider>
+    );
+
+    const box = screen.getByPlaceholderText("Add a comment...");
+    fireEvent.change(box, { target: { value: "First new comment" } });
+    fireEvent.click(screen.getByRole("button", { name: /^Comment$/i }));
+
+    expect(await screen.findByText("First new comment")).toBeInTheDocument();
+    expect(screen.getByText("1 Comments")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /^Reply$/i }));
+    const replyBox = screen.getByPlaceholderText(/Reply to tester/i);
+    fireEvent.change(replyBox, { target: { value: "Nested reply content" } });
+    const replyButtons = screen.getAllByRole("button", { name: /^Reply$/i });
+    fireEvent.click(replyButtons[replyButtons.length - 1]);
+
+    expect(await screen.findByText("2 Comments")).toBeInTheDocument();
+    expect(screen.getByText("Nested reply content")).toBeInTheDocument();
+
+    fireEvent.click(screen.getAllByRole("button", { name: /Edit/i })[0]);
+    const editBox = screen.getByPlaceholderText("Edit your comment...");
+    fireEvent.change(editBox, { target: { value: "Edited comment text" } });
+    fireEvent.click(screen.getByRole("button", { name: /^Save$/i }));
+
+    expect(
+      await screen.findByText("Edited comment text", { selector: "p" })
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getAllByRole("button", { name: /Delete/i })[0]);
+    fireEvent.click(screen.getByRole("button", { name: /^Yes$/i }));
+
+    expect(
+      await screen.findByText(/This comment was deleted by the author/i)
+    ).toBeInTheDocument();
+    expect(screen.getByText("Nested reply content")).toBeInTheDocument();
   });
 });

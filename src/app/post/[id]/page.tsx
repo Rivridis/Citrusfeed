@@ -3,6 +3,7 @@ import Link from "next/link";
 import { CommunityInfoPanel } from "@/components/community/CommunityInfoPanel";
 import { AppShell } from "@/components/layout/AppShell";
 import { PostThreadView } from "@/components/post/PostThreadView";
+import { getSession } from "@/lib/auth/session";
 import { getPostDetail } from "@/lib/lemmy/client";
 
 export const dynamic = "force-dynamic";
@@ -50,7 +51,13 @@ export default async function PostDetailPage({
 
   let data: Awaited<ReturnType<typeof getPostDetail>> | null = null;
   try {
-    data = await getPostDetail({ postId });
+    const session = await getSession();
+    data = await getPostDetail({
+      postId,
+      auth: session
+        ? { jwt: session.jwt, instanceHost: session.instanceHost }
+        : undefined,
+    });
   } catch {
     data = null;
   }
