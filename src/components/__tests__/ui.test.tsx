@@ -15,7 +15,9 @@ import {
 } from "@/components/common/AdultConfirmModal";
 import { MarkdownContent } from "@/components/common/MarkdownContent";
 import { SubscribeButton } from "@/components/community/SubscribeButton";
+import { HomeFeedClient } from "@/components/feed/HomeFeedClient";
 import { PostCard } from "@/components/feed/PostCard";
+import { TopLoadingRibbonView } from "@/components/layout/TopLoadingRibbon";
 import type { CommentNode, FeedPost } from "@/lib/lemmy/types";
 import { useAuthStore } from "@/stores/auth";
 import { usePreferencesStore } from "@/stores/preferences";
@@ -301,5 +303,92 @@ describe("AdultConfirmModal", () => {
       "https://www.youtube.com/watch?v=020g-0hhCAU"
     );
     expect(usePreferencesStore.getState().adultConfirmed).toBe(false);
+  });
+});
+
+describe("TopLoadingRibbonView", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    cleanup();
+  });
+
+  it("shows top progressbar while active and hides after settling", () => {
+    vi.useFakeTimers();
+    const { rerender } = render(<TopLoadingRibbonView active={true} />);
+
+    act(() => {
+      vi.advanceTimersByTime(10);
+    });
+    expect(
+      screen.getByRole("progressbar", { name: /Loading/i })
+    ).toBeInTheDocument();
+
+    rerender(<TopLoadingRibbonView active={false} />);
+    act(() => {
+      vi.advanceTimersByTime(300);
+    });
+    expect(
+      screen.queryByRole("progressbar", { name: /Loading/i })
+    ).not.toBeInTheDocument();
+  });
+});
+
+describe("HomeFeedClient hydration", () => {
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+  });
+
+  it("keeps Subscribed SSR posts while auth hydration is pending instead of refetching Popular", () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    useAuthStore.setState({
+      initialized: false,
+      user: null,
+      subscribedCommunities: [],
+    });
+
+    const qc = new QueryClient();
+    const ssrPage = {
+      posts: [
+        {
+          id: 999,
+          title: "Subscribed SSR Post",
+          publishedAt: "2026-01-01T12:00:00Z",
+          nsfw: false,
+          pinned: false,
+          locked: false,
+          score: 50,
+          commentsCount: 3,
+          community: {
+            id: 1,
+            slug: "gaming",
+            handle: "c/gaming",
+            name: "gaming",
+            title: "Gaming",
+            nsfw: false,
+          },
+          author: {
+            id: 7,
+            handle: "gamer",
+            displayName: "Gamer",
+          },
+          media: { kind: "text" as const, images: [] },
+        },
+      ],
+    };
+
+    render(
+      <QueryClientProvider client={qc}>
+        <HomeFeedClient
+          initialPage={ssrPage}
+          initialWasSubscribed={true}
+          initialHasSession={true}
+        />
+      </QueryClientProvider>
+    );
+
+    expect(screen.getByText("Subscribed SSR Post")).toBeInTheDocument();
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 });

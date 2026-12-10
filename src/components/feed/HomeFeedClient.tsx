@@ -8,15 +8,22 @@ import { useAuthStore } from "@/stores/auth";
 export function HomeFeedClient({
   initialPage,
   initialWasSubscribed,
+  initialHasSession = false,
 }: {
   initialPage?: FeedPage;
   initialWasSubscribed: boolean;
+  initialHasSession?: boolean;
 }) {
-  const { user, subscribedCommunities, openOnboarding } = useAuthStore();
+  const { user, initialized, subscribedCommunities, openOnboarding } =
+    useAuthStore();
 
-  const useSubscribed = Boolean(user && subscribedCommunities.length > 0);
+  // Keep SSR's Subscribed choice until client auth hydration finishes so we never flash or double-fetch Popular
+  const useSubscribed = initialized
+    ? Boolean(user && subscribedCommunities.length > 0)
+    : initialHasSession && initialWasSubscribed;
+
   const showPersonalizeBanner = Boolean(
-    user && subscribedCommunities.length === 0
+    initialized && user && subscribedCommunities.length === 0
   );
 
   return (

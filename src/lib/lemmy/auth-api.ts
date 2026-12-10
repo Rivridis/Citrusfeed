@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import {
   getRotatedInstanceOrder,
   isAllowedInstanceHost,
@@ -256,58 +257,94 @@ interface RawAuthResponse {
   verify_email_sent?: boolean;
 }
 
+type CachedSiteResult = {
+  user: PublicUserProfile;
+  subscribedCommunities: SubscribedCommunitySummary[];
+};
+
+const userSiteCache = new Map<
+  string,
+  { expiresAt: number; promise: Promise<CachedSiteResult> }
+>();
+
+function userSiteCacheKey(instanceHost: string, jwt: string): string {
+  const digest = createHash("sha256").update(jwt).digest("hex").slice(0, 16);
+  return `${instanceHost}:${digest}`;
+}
+
+export function invalidateUserSiteCache(instanceHost: string, jwt: string): void {
+  userSiteCache.delete(userSiteCacheKey(instanceHost, jwt));
+}
+
 export async function fetchAuthenticatedUserSite(
   instanceHost: string,
   jwt: string
-): Promise<{
-  user: PublicUserProfile;
-  subscribedCommunities: SubscribedCommunitySummary[];
-}> {
-  const res = await lemmyJsonFetch<RawSiteResponse>(instanceHost, "site", {
-    method: "GET",
-    headers: { Authorization: `Bearer ${jwt}` },
-  });
-
-  if (!res.ok || !res.data.my_user?.local_user_view?.person) {
-    throw new Error("Session expired or invalid");
+): Promise<CachedSiteResult> {
+  const key = userSiteCacheKey(instanceHost, jwt);
+  const now = Date.now();
+  const cached = userSiteCache.get(key);
+  if (cached && cached.expiresAt > now) {
+    return cached.promise;
   }
 
-  const person = res.data.my_user.local_user_view.person;
-  const localUser = res.data.my_user.local_user_view.local_user;
-  const cleanName = stripDomain(person.name);
+  const promise = (async (): Promise<CachedSiteResult> => {
+    const res = await lemmyJsonFetch<RawSiteResponse>(instanceHost, "site", {
+      method: "GET",
+      headers: { Authorization: `Bearer ${jwt}` },
+    });
 
-  const subscribedCommunities: SubscribedCommunitySummary[] = (
-    res.data.my_user.follows ?? []
-  ).map((f) => {
-    const c = f.community;
-    const host = extractHost(c.actor_id) || instanceHost;
-    const name = stripDomain(c.name);
+    if (!res.ok || !res.data.my_user?.local_user_view?.person) {
+      throw new Error("Session expired or invalid");
+    }
+
+    const person = res.data.my_user.local_user_view.person;
+    const localUser = res.data.my_user.local_user_view.local_user;
+    const cleanName = stripDomain(person.name);
+
+    const subscribedCommunities: SubscribedCommunitySummary[] = (
+      res.data.my_user.follows ?? []
+    ).map((f) => {
+      const c = f.community;
+      const host = extractHost(c.actor_id) || instanceHost;
+      const name = stripDomain(c.name);
+      return {
+        id: c.id,
+        slug: toCommunitySlug(c),
+        handle: formatCommunityHandle(c.name),
+        name,
+        title: c.title || name,
+        icon: c.icon,
+        nsfw: Boolean(c.nsfw),
+        lemmyName: `${name}@${host}`,
+      };
+    });
+
     return {
-      id: c.id,
-      slug: toCommunitySlug(c),
-      handle: formatCommunityHandle(c.name),
-      name,
-      title: c.title || name,
-      icon: c.icon,
-      nsfw: Boolean(c.nsfw),
-      lemmyName: `${name}@${host}`,
+      user: {
+        id: person.id,
+        username: cleanName,
+        handle: formatAuthorHandle(cleanName),
+        displayName: person.display_name || cleanName,
+        avatar: person.avatar,
+        instanceHost,
+        fullHandle: `${cleanName}@${instanceHost}`,
+        showNsfw: localUser?.show_nsfw ?? true,
+        blurNsfw: localUser?.blur_nsfw ?? true,
+      },
+      subscribedCommunities,
     };
+  })().catch((err) => {
+    userSiteCache.delete(key);
+    throw err;
   });
 
-  return {
-    user: {
-      id: person.id,
-      username: cleanName,
-      handle: formatAuthorHandle(cleanName),
-      displayName: person.display_name || cleanName,
-      avatar: person.avatar,
-      instanceHost,
-      fullHandle: `${cleanName}@${instanceHost}`,
-      showNsfw: localUser?.show_nsfw ?? true,
-      blurNsfw: localUser?.blur_nsfw ?? true,
-    },
-    subscribedCommunities,
-  };
+  if (userSiteCache.size > 100) {
+    const oldest = userSiteCache.keys().next().value;
+    if (oldest) userSiteCache.delete(oldest);
+  }
+  userSiteCache.set(key, { expiresAt: now + 15_000, promise });
+
+  return promise;
 }
 
 export async function updateUserNsfwSettings(params: {
@@ -342,6 +379,7 @@ export async function updateUserNsfwSettings(params: {
     );
   }
 
+  invalidateUserSiteCache(params.instanceHost, params.jwt);
   return fetchAuthenticatedUserSite(params.instanceHost, params.jwt);
 }
 
@@ -532,6 +570,8 @@ export async function followCommunityOnInstance(params: {
     followRes.data.community_view?.community ?? localCommunity;
   const host = extractHost(finalCommunity.actor_id) || instanceHost;
   const name = stripDomain(finalCommunity.name);
+
+  invalidateUserSiteCache(instanceHost, jwt);
 
   return {
     id: finalCommunity.id,

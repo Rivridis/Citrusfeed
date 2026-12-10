@@ -136,7 +136,10 @@ export function TopBar({ customTitle }: { customTitle?: string }) {
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-[var(--text-secondary)]" />
             <input
               ref={mobileInputRef}
-              type="search"
+              type="text"
+              role="searchbox"
+              inputMode="search"
+              enterKeyHint="search"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder="Search posts & communities"
@@ -219,7 +222,10 @@ export function TopBar({ customTitle }: { customTitle?: string }) {
               <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-[var(--text-secondary)] pointer-events-none" />
               <input
                 ref={desktopInputRef}
-                type="search"
+                type="text"
+                role="searchbox"
+                inputMode="search"
+                enterKeyHint="search"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder="Search posts and communities"
@@ -229,9 +235,12 @@ export function TopBar({ customTitle }: { customTitle?: string }) {
               {query ? (
                 <button
                   type="button"
-                  onClick={() => setQuery("")}
+                  onClick={() => {
+                    setQuery("");
+                    desktopInputRef.current?.focus();
+                  }}
                   aria-label="Clear search"
-                  className="absolute right-3 top-1/2 -translate-y-1/2 p-1 rounded-full hover:bg-[var(--bg-hover)] text-[var(--text-secondary)]"
+                  className="absolute right-3 top-1/2 -translate-y-1/2 p-1 rounded-full hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] cursor-pointer"
                 >
                   <X className="h-3.5 w-3.5" />
                 </button>

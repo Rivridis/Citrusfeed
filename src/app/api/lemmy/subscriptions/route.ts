@@ -4,6 +4,7 @@ import {
   followCommunityOnInstance,
   type SubscribedCommunitySummary,
 } from "@/lib/lemmy/auth-api";
+import { invalidateAuthReadCache } from "@/lib/lemmy/client";
 
 export async function POST(request: NextRequest) {
   const session = await getSession();
@@ -41,6 +42,7 @@ export async function POST(request: NextRequest) {
       for (const r of results) {
         if (r.status === "fulfilled") subscribed.push(r.value);
       }
+      invalidateAuthReadCache(session.jwt);
 
       return NextResponse.json({ subscribed });
     }
@@ -59,6 +61,7 @@ export async function POST(request: NextRequest) {
       lemmyName,
       follow: Boolean(body.follow),
     });
+    invalidateAuthReadCache(session.jwt);
 
     return NextResponse.json({
       community,

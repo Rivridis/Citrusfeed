@@ -7,6 +7,7 @@ import {
   getPostDetail,
   getTopicFeed,
   searchAll,
+  type SearchMode,
 } from "@/lib/lemmy/client";
 import type {
   CommentSort,
@@ -124,11 +125,15 @@ export async function GET(
 
       case "search": {
         const query = sp.get("q") ?? "";
+        const rawMode = sp.get("mode");
+        const mode: SearchMode =
+          rawMode === "communities" || rawMode === "posts" ? rawMode : "all";
         const page = Math.max(1, Number(sp.get("page") ?? 1) || 1);
         const includeNsfw = sp.get("nsfw") !== "0";
         const session = await getSession();
         const data = await searchAll({
           query,
+          mode,
           sort: parseFeedSort(sp.get("sort")),
           topPeriod: parseTopPeriod(sp.get("topPeriod")),
           page,

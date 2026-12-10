@@ -7,6 +7,8 @@ import {
   formatCommunityHandle,
   formatCompactNumber,
   normalizePost,
+  parseCommunitySearchQuery,
+  rankSearchCommunities,
   resolveCommunityParam,
   stripDomain,
   toCommunitySlug,
@@ -275,5 +277,75 @@ describe("dedupeCommunitiesByName", () => {
     const deduped = dedupeCommunitiesByName([dormant, active]);
     expect(deduped).toHaveLength(1);
     expect(deduped[0].sourceAddress).toBe("!beauty_shots@fedinsfw.app");
+  });
+});
+
+describe("parseCommunitySearchQuery", () => {
+  it("parses power-user !name@host, c/name@host, URL, and c/name formats", () => {
+    expect(parseCommunitySearchQuery("!biscuits@feddit.uk")).toEqual({
+      name: "biscuits",
+      host: "feddit.uk",
+    });
+    expect(parseCommunitySearchQuery("biscuits@feddit.uk")).toEqual({
+      name: "biscuits",
+      host: "feddit.uk",
+    });
+    expect(parseCommunitySearchQuery("c/biscuits@FEDDIT.UK")).toEqual({
+      name: "biscuits",
+      host: "feddit.uk",
+    });
+    expect(
+      parseCommunitySearchQuery("https://feddit.uk/c/biscuits?sort=Hot")
+    ).toEqual({
+      name: "biscuits",
+      host: "feddit.uk",
+    });
+    expect(parseCommunitySearchQuery("c/biscuits")).toEqual({
+      name: "biscuits",
+    });
+    expect(parseCommunitySearchQuery("!biscuits")).toEqual({
+      name: "biscuits",
+    });
+  });
+
+  it("ignores normal keyword searches", () => {
+    expect(parseCommunitySearchQuery("biscuits")).toBeNull();
+    expect(parseCommunitySearchQuery("chocolate biscuits recipe")).toBeNull();
+  });
+});
+
+describe("rankSearchCommunities", () => {
+  const makeItem = (
+    name: string,
+    slug: string,
+    subscribers: number,
+    activeMonth = 10
+  ): CleanCommunity => ({
+    id: subscribers,
+    slug,
+    handle: `c/${name}`,
+    name,
+    title: name,
+    nsfw: false,
+    subscribers,
+    postsCount: 50,
+    activeMonth,
+    sourceAddress: `!${name}@lemmy.world`,
+  });
+
+  it("prioritizes direct slug, exact name match, then prefix match with activity", () => {
+    const items = [
+      makeItem("south_india", "south_india", 50_000, 300),
+      makeItem("india", "india~lemmy.ml", 20_000, 100),
+      makeItem("indiana", "indiana", 35_000, 50),
+    ];
+
+    const byKeyword = rankSearchCommunities(items, "india");
+    expect(byKeyword[0].slug).toBe("india~lemmy.ml");
+    expect(byKeyword[1].slug).toBe("indiana");
+    expect(byKeyword[2].slug).toBe("south_india");
+
+    const byDirect = rankSearchCommunities(items, "indian", "indiana");
+    expect(byDirect[0].slug).toBe("indiana");
   });
 });

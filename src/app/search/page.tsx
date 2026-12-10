@@ -2,8 +2,8 @@ import type { Metadata } from "next";
 import { AppShell } from "@/components/layout/AppShell";
 import { SearchResultsView } from "@/components/search/SearchResultsView";
 import { getSession } from "@/lib/auth/session";
-import { searchAll } from "@/lib/lemmy/client";
-import type { SearchData } from "@/lib/lemmy/types";
+import { raceWithTimeout, searchAll } from "@/lib/lemmy/client";
+import type { CleanCommunity } from "@/lib/lemmy/types";
 
 export const dynamic = "force-dynamic";
 
@@ -20,29 +20,38 @@ export default async function SearchPage({
   const query = q.trim();
   const includeNsfw = nsfw !== "0";
 
-  let initialData: SearchData | undefined;
+  let initialCommunities: CleanCommunity[] | undefined;
   let initialAuthenticated = false;
   if (query) {
     try {
       const session = await getSession();
       initialAuthenticated = Boolean(session);
-      initialData = await searchAll({
-        query,
-        includeNsfw,
-        auth: session
-          ? { jwt: session.jwt, instanceHost: session.instanceHost }
-          : undefined,
-      });
+      // Resolve fast community matches within a short 800ms SSR budget; never block navigation on slow Posts FTS
+      const fastResult = await raceWithTimeout(
+        searchAll({
+          query,
+          mode: "communities",
+          includeNsfw,
+          auth: session
+            ? { jwt: session.jwt, instanceHost: session.instanceHost }
+            : undefined,
+        }),
+        800
+      );
+      if (fastResult) {
+        initialCommunities = fastResult.communities;
+      }
     } catch {
-      initialData = undefined;
+      initialCommunities = undefined;
     }
   }
 
   return (
     <AppShell mobileTitle={query ? `Search: ${query}` : "Search"}>
       <SearchResultsView
+        key={query}
         initialQuery={query}
-        initialData={initialData}
+        initialCommunities={initialCommunities}
         initialAuthenticated={initialAuthenticated}
       />
     </AppShell>

@@ -1,33 +1,62 @@
 "use client";
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Eye, EyeOff, Loader2, Search } from "lucide-react";
+import { Eye, EyeOff, Loader2, Search, X } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { CommunityAvatar } from "@/components/common/CommunityAvatar";
 import { PostCard } from "@/components/feed/PostCard";
 import type {
   PublicUserProfile,
   SubscribedCommunitySummary,
 } from "@/lib/lemmy/auth-api";
-import { formatCompactNumber } from "@/lib/lemmy/normalizers";
-import type { FeedSort, SearchData } from "@/lib/lemmy/types";
+import {
+  formatCompactNumber,
+  parseCommunitySearchQuery,
+} from "@/lib/lemmy/normalizers";
+import type {
+  CleanCommunity,
+  FeedPost,
+  FeedSort,
+  SearchData,
+} from "@/lib/lemmy/types";
 import { cn } from "@/lib/utils";
 import { useAuthStore } from "@/stores/auth";
 import { usePreferencesStore } from "@/stores/preferences";
 
+function SearchPostsSkeleton() {
+  return (
+    <div className="space-y-3">
+      {[0, 1, 2].map((idx) => (
+        <div
+          key={idx}
+          className="bg-[var(--bg-surface)] lg:rounded-xl border-b lg:border border-[var(--border-subtle)] p-4 animate-pulse space-y-2.5"
+        >
+          <div className="flex items-center gap-2">
+            <div className="h-4 w-4 rounded-full bg-[var(--bg-subtle)]" />
+            <div className="h-3 w-36 rounded bg-[var(--bg-subtle)]" />
+          </div>
+          <div className="h-4 w-3/4 rounded bg-[var(--bg-subtle)]" />
+          <div className="h-24 w-full rounded-xl bg-[var(--bg-subtle)]" />
+        </div>
+      ))}
+    </div>
+  );
+}
+
 export function SearchResultsView({
   initialQuery,
-  initialData,
+  initialCommunities,
   initialAuthenticated = false,
 }: {
   initialQuery: string;
-  initialData?: SearchData;
+  initialCommunities?: CleanCommunity[];
   initialAuthenticated?: boolean;
 }) {
   const queryClient = useQueryClient();
   const router = useRouter();
+  const inputRef = useRef<HTMLInputElement>(null);
   const { user, setSessionData, openLogin } = useAuthStore();
   const requestAdultConfirmation = usePreferencesStore(
     (s) => s.requestAdultConfirmation
@@ -39,34 +68,64 @@ export function SearchResultsView({
   const [updatingNsfw, setUpdatingNsfw] = useState(false);
 
   const includeNsfw = user ? (user.showNsfw ?? true) && localNsfwFilter : false;
+  const trimmedQuery = initialQuery.trim();
+  const nsfwFlag = includeNsfw ? "1" : "0";
 
-  const { data, isFetching } = useQuery<SearchData>({
+  const communitiesQuery = useQuery<CleanCommunity[]>({
     queryKey: [
       "search",
-      initialQuery,
+      "communities",
+      trimmedQuery,
       sort,
       user?.fullHandle ?? "anon",
       includeNsfw,
     ],
     initialData:
-      initialQuery &&
-      initialData &&
+      trimmedQuery &&
+      initialCommunities &&
       sort === "Hot" &&
       Boolean(user) === initialAuthenticated &&
       localNsfwFilter
-        ? initialData
+        ? initialCommunities
         : undefined,
-    enabled: Boolean(initialQuery.trim()),
+    enabled: Boolean(trimmedQuery),
+    placeholderData: (prev) => prev,
     queryFn: async () => {
       const res = await fetch(
         `/api/lemmy/search?q=${encodeURIComponent(
-          initialQuery
-        )}&sort=${sort}&nsfw=${includeNsfw ? "1" : "0"}`
+          trimmedQuery
+        )}&mode=communities&sort=${sort}&nsfw=${nsfwFlag}`
       );
-      if (!res.ok) throw new Error("Search failed");
-      return (await res.json()) as SearchData;
+      if (!res.ok) throw new Error("Community search failed");
+      const json = (await res.json()) as SearchData;
+      return json.communities ?? [];
     },
   });
+
+  const postsQuery = useQuery<FeedPost[]>({
+    queryKey: [
+      "search",
+      "posts",
+      trimmedQuery,
+      sort,
+      user?.fullHandle ?? "anon",
+      includeNsfw,
+    ],
+    enabled: Boolean(trimmedQuery),
+    placeholderData: (prev) => prev,
+    queryFn: async () => {
+      const res = await fetch(
+        `/api/lemmy/search?q=${encodeURIComponent(
+          trimmedQuery
+        )}&mode=posts&sort=${sort}&nsfw=${nsfwFlag}`
+      );
+      if (!res.ok) throw new Error("Post search failed");
+      const json = (await res.json()) as SearchData;
+      return json.posts ?? [];
+    },
+  });
+
+  const isFetching = communitiesQuery.isFetching || postsQuery.isFetching;
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -115,25 +174,83 @@ export function SearchResultsView({
     }
   };
 
-  const posts = data?.posts ?? [];
-  const communities = data?.communities ?? [];
+  const posts = postsQuery.data ?? [];
+  const communities = communitiesQuery.data ?? [];
+  const parsedHandle = parseCommunitySearchQuery(initialQuery);
+  const topMatchedCommunity =
+    communities[0] &&
+    (parsedHandle ||
+      communities[0].name.toLowerCase() === trimmedQuery.toLowerCase())
+      ? communities[0]
+      : null;
+
+  const renderCommunityRow = (c: CleanCommunity, showBadge = false) => (
+    <Link
+      key={c.slug}
+      href={`/c/${c.slug}`}
+      prefetch={false}
+      className="flex items-center gap-3.5 p-4 hover:bg-[var(--bg-subtle)]/60 transition-colors"
+    >
+      <CommunityAvatar name={c.name} icon={c.icon} size="md" />
+      <div className="min-w-0 flex-1">
+        <div className="flex items-center gap-2">
+          <span className="font-bold text-sm text-[var(--text-primary)] truncate">
+            {c.handle}
+          </span>
+          {showBadge && (
+            <span className="px-1.5 py-0.5 rounded bg-[var(--accent-soft)] text-[var(--accent)] text-[10px] font-bold uppercase">
+              Community
+            </span>
+          )}
+          {c.nsfw && (
+            <span className="px-1.5 py-0.5 rounded bg-rose-500/15 text-rose-500 text-[10px] font-bold uppercase">
+              NSFW
+            </span>
+          )}
+        </div>
+        <div className="text-xs text-[var(--text-secondary)] truncate">
+          {c.title} · {formatCompactNumber(c.subscribers)} members
+          {c.activeMonth
+            ? ` · ${formatCompactNumber(c.activeMonth)} active/mo`
+            : ""}
+        </div>
+      </div>
+    </Link>
+  );
 
   return (
     <div className="space-y-3">
       {/* Search Header Card */}
       <div className="bg-[var(--bg-surface)] lg:rounded-xl border-b lg:border border-[var(--border-subtle)] p-4">
         <form onSubmit={handleSubmit} className="relative">
-          <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-[var(--text-secondary)]" />
+          <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-[var(--text-secondary)] pointer-events-none" />
           <input
-            type="search"
+            ref={inputRef}
+            type="text"
+            role="searchbox"
+            inputMode="search"
+            enterKeyHint="search"
             value={input}
             onChange={(e) => setInput(e.target.value)}
             placeholder="Search posts and communities..."
-            className="w-full h-10 pl-10 pr-24 rounded-full bg-[var(--bg-subtle)] text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
+            className="w-full h-10 pl-10 pr-28 rounded-full bg-[var(--bg-subtle)] text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
           />
+          {input && (
+            <button
+              type="button"
+              onClick={() => {
+                setInput("");
+                inputRef.current?.focus();
+              }}
+              aria-label="Clear search"
+              className="absolute right-20 top-1/2 -translate-y-1/2 p-1 rounded-full hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] cursor-pointer"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          )}
           <button
             type="submit"
-            className="absolute right-1.5 top-1/2 -translate-y-1/2 h-7 px-3.5 rounded-full bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-xs font-semibold transition-colors"
+            className="absolute right-1.5 top-1/2 -translate-y-1/2 h-7 px-3.5 rounded-full bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-xs font-semibold transition-colors cursor-pointer"
           >
             Search
           </button>
@@ -224,49 +341,33 @@ export function SearchResultsView({
           Enter a keyword above to discover communities and discussions.
         </div>
       ) : tab === "posts" ? (
-        posts.length === 0 && !isFetching ? (
-          <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-8 text-center text-sm text-[var(--text-secondary)] mx-3 lg:mx-0">
-            No posts matched &ldquo;{initialQuery}&rdquo;.
-          </div>
-        ) : (
-          <div className="space-y-0 lg:space-y-3">
-            {posts.map((post) => (
-              <PostCard key={post.id} post={post} />
-            ))}
-          </div>
-        )
-      ) : communities.length === 0 && !isFetching ? (
+        <div className="space-y-0 lg:space-y-3">
+          {topMatchedCommunity && (
+            <div className="bg-[var(--bg-surface)] lg:rounded-xl border-b lg:border border-[var(--border-subtle)] overflow-hidden">
+              {renderCommunityRow(topMatchedCommunity, true)}
+            </div>
+          )}
+          {posts.length === 0 && postsQuery.isFetching ? (
+            <SearchPostsSkeleton />
+          ) : posts.length === 0 ? (
+            !topMatchedCommunity && (
+              <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-8 text-center text-sm text-[var(--text-secondary)] mx-3 lg:mx-0">
+                No posts matched &ldquo;{initialQuery}&rdquo;.
+              </div>
+            )
+          ) : (
+            posts.map((post) => <PostCard key={post.id} post={post} />)
+          )}
+        </div>
+      ) : communities.length === 0 && communitiesQuery.isFetching ? (
+        <SearchPostsSkeleton />
+      ) : communities.length === 0 ? (
         <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-8 text-center text-sm text-[var(--text-secondary)] mx-3 lg:mx-0">
           No communities matched &ldquo;{initialQuery}&rdquo;.
         </div>
       ) : (
         <div className="bg-[var(--bg-surface)] lg:rounded-xl border-b lg:border border-[var(--border-subtle)] divide-y divide-[var(--border-subtle)]">
-          {communities.map((c) => (
-            <Link
-              key={c.slug}
-              href={`/c/${c.slug}`}
-              prefetch={false}
-              className="flex items-center gap-3.5 p-4 hover:bg-[var(--bg-subtle)]/60 transition-colors"
-            >
-              <CommunityAvatar name={c.name} icon={c.icon} size="md" />
-              <div className="min-w-0 flex-1">
-                <div className="flex items-center gap-2">
-                  <span className="font-bold text-sm text-[var(--text-primary)] truncate">
-                    {c.handle}
-                  </span>
-                  {c.nsfw && (
-                    <span className="px-1.5 py-0.5 rounded bg-rose-500/15 text-rose-500 text-[10px] font-bold uppercase">
-                      NSFW
-                    </span>
-                  )}
-                </div>
-                <div className="text-xs text-[var(--text-secondary)] truncate">
-                  {c.title} · {formatCompactNumber(c.subscribers)} members
-                  {c.activeMonth ? ` · ${formatCompactNumber(c.activeMonth)} active/mo` : ""}
-                </div>
-              </div>
-            </Link>
-          ))}
+          {communities.map((c) => renderCommunityRow(c))}
         </div>
       )}
     </div>

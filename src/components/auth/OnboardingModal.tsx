@@ -292,7 +292,10 @@ export function OnboardingModal() {
               <div className="relative">
                 <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-[var(--text-secondary)]" />
                 <input
-                  type="search"
+                  type="text"
+                  role="searchbox"
+                  inputMode="search"
+                  enterKeyHint="search"
                   value={extraSearchQuery}
                   onChange={(e) => setExtraSearchQuery(e.target.value)}
                   placeholder="Search any other community across Lemmy…"

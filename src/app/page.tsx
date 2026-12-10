@@ -1,38 +1,47 @@
 import { HomeFeedClient } from "@/components/feed/HomeFeedClient";
 import { AppShell } from "@/components/layout/AppShell";
 import { getSession } from "@/lib/auth/session";
-import { getFeedPosts } from "@/lib/lemmy/client";
+import { getFeedPosts, raceWithTimeout } from "@/lib/lemmy/client";
 import type { FeedPage } from "@/lib/lemmy/types";
 
 export const dynamic = "force-dynamic";
 
 export default async function HomePage() {
   const session = await getSession();
+  const hasSession = Boolean(session);
   let initialPage: FeedPage | undefined;
   let initialWasSubscribed = false;
 
   if (session) {
-    try {
-      const subPage = await getFeedPosts({
+    const subPage = await raceWithTimeout(
+      getFeedPosts({
         listing: "Subscribed",
         sort: "Hot",
         auth: { jwt: session.jwt, instanceHost: session.instanceHost },
-      });
+      }),
+      350
+    );
+
+    if (subPage) {
       if (subPage.posts.length > 0) {
         initialPage = subPage;
         initialWasSubscribed = true;
+      } else {
+        // User has a session with 0 posts in Following; race Popular fallback briefly
+        initialPage = await raceWithTimeout(
+          getFeedPosts({ listing: "Popular", sort: "Hot" }),
+          250
+        );
       }
-    } catch {
-      initialPage = undefined;
+    } else {
+      // Upstream exceeded 350ms: render Following immediately while background promise warms cache
+      initialWasSubscribed = true;
     }
-  }
-
-  if (!initialPage) {
-    try {
-      initialPage = await getFeedPosts({ listing: "Popular", sort: "Hot" });
-    } catch {
-      initialPage = undefined;
-    }
+  } else {
+    initialPage = await raceWithTimeout(
+      getFeedPosts({ listing: "Popular", sort: "Hot" }),
+      350
+    );
   }
 
   return (
@@ -40,6 +49,7 @@ export default async function HomePage() {
       <HomeFeedClient
         initialPage={initialPage}
         initialWasSubscribed={initialWasSubscribed}
+        initialHasSession={hasSession}
       />
     </AppShell>
   );

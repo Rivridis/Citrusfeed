@@ -1,10 +1,11 @@
 "use client";
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { Suspense, useEffect, useState } from "react";
 import { AuthModal } from "@/components/auth/AuthModal";
 import { OnboardingModal } from "@/components/auth/OnboardingModal";
 import { AdultConfirmModal } from "@/components/common/AdultConfirmModal";
+import { TopLoadingRibbon } from "@/components/layout/TopLoadingRibbon";
 import type {
   PublicUserProfile,
   SubscribedCommunitySummary,
@@ -87,6 +88,9 @@ export function AppProviders({ children }: { children: React.ReactNode }) {
 
   return (
     <QueryClientProvider client={queryClient}>
+      <Suspense fallback={null}>
+        <TopLoadingRibbon />
+      </Suspense>
       {children}
       <AuthModal />
       <OnboardingModal />

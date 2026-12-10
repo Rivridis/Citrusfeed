@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import { AppShell } from "@/components/layout/AppShell";
 import { PostFeed } from "@/components/feed/PostFeed";
-import { getFeedPosts } from "@/lib/lemmy/client";
+import { getFeedPosts, raceWithTimeout } from "@/lib/lemmy/client";
 import type { FeedPage } from "@/lib/lemmy/types";
 
 export const dynamic = "force-dynamic";
@@ -11,12 +11,10 @@ export const metadata: Metadata = {
 };
 
 export default async function AllFeedPage() {
-  let initialPage: FeedPage | undefined;
-  try {
-    initialPage = await getFeedPosts({ listing: "All", sort: "Hot" });
-  } catch {
-    initialPage = undefined;
-  }
+  const initialPage: FeedPage | undefined = await raceWithTimeout(
+    getFeedPosts({ listing: "All", sort: "Hot" }),
+    350
+  );
 
   return (
     <AppShell mobileTitle="All">

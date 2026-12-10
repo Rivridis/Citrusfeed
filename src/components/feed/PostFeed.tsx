@@ -73,6 +73,7 @@ export function PostFeed({
     refetch,
   } = useInfiniteQuery<FeedPage>({
     queryKey,
+    staleTime: 60 * 1000,
     initialPageParam: undefined as string | undefined,
     initialData:
       isDefaultView && initialPage

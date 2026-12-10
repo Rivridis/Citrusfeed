@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getSession } from "@/lib/auth/session";
 import { updateUserNsfwSettings } from "@/lib/lemmy/auth-api";
+import { invalidateAuthReadCache } from "@/lib/lemmy/client";
 
 export async function POST(request: NextRequest) {
   const session = await getSession();
@@ -23,6 +24,7 @@ export async function POST(request: NextRequest) {
       showNsfw: body.showNsfw,
       blurNsfw: body.blurNsfw,
     });
+    invalidateAuthReadCache(session.jwt);
 
     return NextResponse.json(siteData);
   } catch (error) {

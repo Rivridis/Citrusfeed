@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import {
   TOPIC_CATEGORIES,
   TOPIC_DISCOVERY_KEYWORDS,
@@ -10,6 +11,8 @@ import {
   isExplicitlyDormant,
   normalizeCommunity,
   normalizePost,
+  parseCommunitySearchQuery,
+  rankSearchCommunities,
   resolveCommunityParam,
 } from "./normalizers";
 import type {
@@ -108,6 +111,31 @@ export function resolveLemmySort(
   return "Hot";
 }
 
+/**
+ * Awaits a promise up to `timeoutMs` without aborting the underlying work
+ * (so in-memory `responseCache` promises keep warming cleanly for follow-up client fetches).
+ */
+export async function raceWithTimeout<T>(
+  promise: Promise<T>,
+  timeoutMs: number
+): Promise<T | undefined> {
+  const safePromise = promise.then(
+    (value) => value,
+    () => undefined
+  );
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      safePromise,
+      new Promise<undefined>((resolve) => {
+        timer = setTimeout(() => resolve(undefined), timeoutMs);
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 interface RawPostListResponse {
   posts: RawLemmyPostView[];
   next_page?: string;
@@ -137,39 +165,25 @@ export async function getFeedPosts(options: {
     : undefined;
 
   if (listing === "Subscribed" && auth && !communityName) {
-    const url = new URL(`https://${auth.instanceHost}/api/v3/post/list`);
-    url.searchParams.set("type_", "Subscribed");
-    url.searchParams.set("sort", resolveLemmySort(sort, topPeriod));
-    url.searchParams.set("show_nsfw", "true");
-    if (pageCursor) url.searchParams.set("page_cursor", pageCursor);
-    url.searchParams.set("limit", String(limit));
-
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 10_000);
-    try {
-      const res = await fetch(url.toString(), {
-        method: "GET",
-        headers: {
-          Accept: "application/json",
-          Authorization: `Bearer ${auth.jwt}`,
-          "User-Agent": "Citrusfeed/1.0 (Lemmy Web Client)",
-        },
-        signal: controller.signal,
-        cache: "no-store",
-      });
-      if (!res.ok) {
-        throw new Error(`Upstream API returned ${res.status}`);
-      }
-      const data = (await res.json()) as RawPostListResponse;
-      return {
-        posts: (data.posts ?? [])
-          .filter((p) => !p.post.removed && !p.post.deleted)
-          .map(normalizePost),
-        nextPage: data.next_page,
-      };
-    } finally {
-      clearTimeout(timer);
-    }
+    const data = await fetchWithAuthOrGateway<RawPostListResponse>(
+      "post/list",
+      {
+        type_: "Subscribed",
+        sort: resolveLemmySort(sort, topPeriod),
+        show_nsfw: "true",
+        page_cursor: pageCursor,
+        limit,
+      },
+      auth,
+      30,
+      10_000
+    );
+    return {
+      posts: (data.posts ?? [])
+        .filter((p) => !p.post.removed && !p.post.deleted)
+        .map(normalizePost),
+      nextPage: data.next_page,
+    };
   }
 
   const data = await fetchLemmy<RawPostListResponse>("post/list", {
@@ -503,8 +517,143 @@ interface RawSearchResponse {
   communities?: RawLemmyCommunityView[];
 }
 
+function authCacheFingerprint(jwt: string): string {
+  return createHash("sha256").update(jwt).digest("hex").slice(0, 16);
+}
+
+export function invalidateAuthReadCache(jwt?: string): void {
+  if (!jwt) return;
+  const prefix = `auth:${authCacheFingerprint(jwt)}:`;
+  for (const key of responseCache.keys()) {
+    if (key.startsWith(prefix)) {
+      responseCache.delete(key);
+    }
+  }
+}
+
+async function fetchWithAuthOrGateway<T>(
+  path: string,
+  params: Record<string, string | number | undefined>,
+  auth?: { jwt: string; instanceHost: string },
+  revalidateSeconds = 30,
+  timeoutMs = 12_000
+): Promise<T> {
+  if (!auth) {
+    return fetchLemmy<T>(path, params, revalidateSeconds);
+  }
+
+  const url = new URL(`https://${auth.instanceHost}/api/v3/${path.replace(/^\//, "")}`);
+  for (const [key, value] of Object.entries(params)) {
+    if (value !== undefined && value !== "") {
+      url.searchParams.set(key, String(value));
+    }
+  }
+
+  const fullUrl = url.toString();
+  const cacheKey = `auth:${authCacheFingerprint(auth.jwt)}:${fullUrl}`;
+  const now = Date.now();
+  if (revalidateSeconds > 0) {
+    const cached = responseCache.get(cacheKey);
+    if (cached && cached.expiresAt > now) {
+      return cached.promise as Promise<T>;
+    }
+  }
+
+  const promise = (async () => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const res = await fetch(fullUrl, {
+        method: "GET",
+        headers: {
+          Accept: "application/json",
+          Authorization: `Bearer ${auth.jwt}`,
+          "User-Agent": "Citrusfeed/1.0 (Lemmy Web Client)",
+        },
+        signal: controller.signal,
+        cache: "no-store",
+      });
+      if (!res.ok) {
+        throw new Error(`Upstream API returned ${res.status}`);
+      }
+      return (await res.json()) as T;
+    } catch (err) {
+      responseCache.delete(cacheKey);
+      throw err;
+    } finally {
+      clearTimeout(timer);
+    }
+  })();
+
+  if (revalidateSeconds > 0) {
+    if (responseCache.size > 150) {
+      const oldestKey = responseCache.keys().next().value;
+      if (oldestKey) responseCache.delete(oldestKey);
+    }
+    responseCache.set(cacheKey, {
+      expiresAt: now + revalidateSeconds * 1000,
+      promise,
+    });
+  }
+
+  return promise;
+}
+
+async function fetchDirectCommunity(
+  name: string,
+  host: string,
+  auth?: { jwt: string; instanceHost: string }
+): Promise<RawLemmyCommunityView | null> {
+  const qualified = `${name}@${host}`;
+  try {
+    const res = await fetchWithAuthOrGateway<RawCommunityResponse>(
+      "community",
+      { name: qualified },
+      auth,
+      60,
+      6_000
+    );
+    if (res.community_view) return res.community_view;
+  } catch {
+    // Fallback to querying the origin host directly when gateway has not federated it yet
+  }
+
+  const isLocalOrIp =
+    host === "localhost" ||
+    /^\d{1,3}(?:\.\d{1,3}){3}$/.test(host) ||
+    host.includes(":");
+  if (isLocalOrIp) return null;
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 6_000);
+  try {
+    const res = await fetch(
+      `https://${host}/api/v3/community?name=${encodeURIComponent(name)}`,
+      {
+        method: "GET",
+        headers: {
+          Accept: "application/json",
+          "User-Agent": "Citrusfeed/1.0 (Lemmy Web Client)",
+        },
+        signal: controller.signal,
+        next: { revalidate: 60 },
+      }
+    );
+    if (!res.ok) return null;
+    const data = (await res.json()) as Partial<RawCommunityResponse>;
+    return data.community_view ?? null;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export type SearchMode = "all" | "communities" | "posts";
+
 export async function searchAll(options: {
   query: string;
+  mode?: SearchMode;
   sort?: FeedSort;
   topPeriod?: TopPeriod;
   page?: number;
@@ -515,8 +664,8 @@ export async function searchAll(options: {
   const q = options.query.trim();
   if (!q) return { posts: [], communities: [] };
 
+  const mode: SearchMode = options.mode ?? "all";
   const includeNsfw = options.includeNsfw !== false;
-  // Default search to "Active" (Hot -> Active) so dead/archived servers don't outrank live communities
   const lemmySort =
     options.sort === "New"
       ? "New"
@@ -524,79 +673,183 @@ export async function searchAll(options: {
         ? options.topPeriod ?? "TopMonth"
         : "Active";
 
-  let res: RawSearchResponse;
+  const parsedCommunity = parseCommunitySearchQuery(q);
+  const searchKeyword = parsedCommunity ? parsedCommunity.name : q;
+  const targetHost = parsedCommunity?.host;
 
-  if (options.auth) {
-    const url = new URL(`https://${options.auth.instanceHost}/api/v3/search`);
-    url.searchParams.set("q", q);
-    url.searchParams.set("type_", "All");
-    url.searchParams.set("sort", lemmySort);
-    url.searchParams.set("show_nsfw", includeNsfw ? "true" : "false");
-    url.searchParams.set("page", String(options.page ?? 1));
-    url.searchParams.set("limit", String(options.limit ?? 30));
+  const wantCommunities = mode === "all" || mode === "communities";
+  const wantPosts = mode === "all" || mode === "posts";
 
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 10_000);
-    try {
-      const fetchRes = await fetch(url.toString(), {
-        method: "GET",
-        headers: {
-          Accept: "application/json",
-          Authorization: `Bearer ${options.auth.jwt}`,
-          "User-Agent": "Citrusfeed/1.0 (Lemmy Web Client)",
+  // Run fast community searches (TopAll + Active) and direct lookup independently of slow post search
+  const topCommunitiesPromise = wantCommunities
+    ? fetchWithAuthOrGateway<RawSearchResponse>(
+        "search",
+        {
+          q: searchKeyword,
+          type_: "Communities",
+          sort: "TopAll",
+          show_nsfw: includeNsfw ? "true" : "false",
+          page: options.page ?? 1,
+          limit: 25,
         },
-        signal: controller.signal,
-        cache: "no-store",
-      });
-      if (!fetchRes.ok) {
-        throw new Error(`Upstream API returned ${fetchRes.status}`);
-      }
-      res = (await fetchRes.json()) as RawSearchResponse;
-    } finally {
-      clearTimeout(timer);
-    }
-  } else {
-    res = await fetchLemmy<RawSearchResponse>(
-      "search",
-      {
-        q,
-        type_: "All",
-        sort: lemmySort,
-        show_nsfw: includeNsfw ? "true" : "false",
-        page: options.page ?? 1,
-        limit: options.limit ?? 30,
-      },
-      30
-    );
-  }
+        options.auth,
+        45,
+        8_000
+      )
+    : Promise.resolve({ communities: [] } as RawSearchResponse);
 
-  const normalizedCommunities = (res.communities ?? [])
-    .filter((c) => {
-      if (c.community.removed || c.community.deleted) return false;
-      if (!includeNsfw && c.community.nsfw) return false;
-      const host = extractHost(c.community.actor_id);
-      if (host === "lemmynsfw.com") return false;
-      return true;
-    })
-    .map(normalizeCommunity)
-    .filter((c) => !isExplicitlyDormant(c));
+  const activeCommunitiesPromise = wantCommunities
+    ? fetchWithAuthOrGateway<RawSearchResponse>(
+        "search",
+        {
+          q: searchKeyword,
+          type_: "Communities",
+          sort: lemmySort === "New" ? "New" : "Active",
+          show_nsfw: includeNsfw ? "true" : "false",
+          page: options.page ?? 1,
+          limit: 25,
+        },
+        options.auth,
+        45,
+        8_000
+      )
+    : Promise.resolve({ communities: [] } as RawSearchResponse);
 
-  const dedupedCommunities = dedupeCommunitiesByName(normalizedCommunities).sort(
-    (a, b) =>
-      (b.activeMonth ?? 0) * 15 +
-      b.subscribers -
-      ((a.activeMonth ?? 0) * 15 + a.subscribers)
-  );
+  const directCommunityPromise =
+    wantCommunities && targetHost && targetHost !== "lemmynsfw.com"
+      ? fetchDirectCommunity(parsedCommunity.name, targetHost, options.auth)
+      : Promise.resolve(null);
 
-  return {
-    posts: (res.posts ?? [])
-      .filter((p) => {
-        if (p.post.removed || p.post.deleted) return false;
-        if (!includeNsfw && (p.post.nsfw || p.community.nsfw)) return false;
-        if (extractHost(p.community.actor_id) === "lemmynsfw.com") return false;
+  const postsSearchPromise = wantPosts
+    ? fetchWithAuthOrGateway<RawSearchResponse>(
+        "search",
+        {
+          q: searchKeyword,
+          type_: "Posts",
+          sort: lemmySort,
+          show_nsfw: includeNsfw ? "true" : "false",
+          page: options.page ?? 1,
+          limit: options.limit ?? 30,
+        },
+        options.auth,
+        30,
+        15_000
+      )
+    : Promise.resolve({ posts: [] } as RawSearchResponse);
+
+  const directPostsPromise =
+    wantPosts && targetHost && targetHost !== "lemmynsfw.com"
+      ? fetchWithAuthOrGateway<RawPostListResponse>(
+          "post/list",
+          {
+            type_: "All",
+            community_name: `${parsedCommunity.name}@${targetHost}`,
+            sort: resolveLemmySort(options.sort ?? "Hot", options.topPeriod),
+            show_nsfw: includeNsfw ? "true" : "false",
+            limit: 15,
+          },
+          options.auth,
+          30,
+          8_000
+        )
+      : Promise.resolve({ posts: [] } as RawPostListResponse);
+
+  const [
+    topCommRes,
+    activeCommRes,
+    directCommunityRes,
+    postsSearchRes,
+    directPostsRes,
+  ] = await Promise.allSettled([
+    topCommunitiesPromise,
+    activeCommunitiesPromise,
+    directCommunityPromise,
+    postsSearchPromise,
+    directPostsPromise,
+  ]);
+
+  let communities: CleanCommunity[] = [];
+  if (wantCommunities) {
+    const directCommunityView =
+      directCommunityRes.status === "fulfilled"
+        ? directCommunityRes.value
+        : null;
+
+    const directCommunity =
+      directCommunityView &&
+      !directCommunityView.community.removed &&
+      !directCommunityView.community.deleted &&
+      (includeNsfw || !directCommunityView.community.nsfw) &&
+      extractHost(directCommunityView.community.actor_id) !== "lemmynsfw.com"
+        ? normalizeCommunity(directCommunityView)
+        : null;
+
+    const rawCommunities = [
+      ...(topCommRes.status === "fulfilled"
+        ? topCommRes.value.communities ?? []
+        : []),
+      ...(activeCommRes.status === "fulfilled"
+        ? activeCommRes.value.communities ?? []
+        : []),
+    ];
+
+    const normalizedCommunities = rawCommunities
+      .filter((c) => {
+        if (c.community.removed || c.community.deleted) return false;
+        if (!includeNsfw && c.community.nsfw) return false;
+        const host = extractHost(c.community.actor_id);
+        if (host === "lemmynsfw.com") return false;
         return true;
       })
-      .map(normalizePost),
-    communities: dedupedCommunities,
+      .map(normalizeCommunity);
+
+    // Keep active communities and allow an exact-name match if no active twin exists
+    const dedupedAll = dedupeCommunitiesByName(normalizedCommunities);
+    const cleanKeywordLower = searchKeyword.toLowerCase();
+    const filteredCommunities = dedupedAll.filter(
+      (c) =>
+        !isExplicitlyDormant(c) ||
+        c.name.toLowerCase() === cleanKeywordLower
+    );
+
+    const dedupedRest = rankSearchCommunities(
+      filteredCommunities.filter(
+        (c) =>
+          !directCommunity ||
+          c.name.toLowerCase() !== directCommunity.name.toLowerCase()
+      ),
+      searchKeyword
+    );
+
+    communities = directCommunity
+      ? [directCommunity, ...dedupedRest]
+      : dedupedRest;
+  }
+
+  const posts: FeedPost[] = [];
+  if (wantPosts) {
+    const seenPostIds = new Set<number>();
+    const combinedRawPosts = [
+      ...(directPostsRes.status === "fulfilled"
+        ? directPostsRes.value.posts ?? []
+        : []),
+      ...(postsSearchRes.status === "fulfilled"
+        ? postsSearchRes.value.posts ?? []
+        : []),
+    ];
+
+    for (const p of combinedRawPosts) {
+      if (p.post.removed || p.post.deleted) continue;
+      if (!includeNsfw && (p.post.nsfw || p.community.nsfw)) continue;
+      if (extractHost(p.community.actor_id) === "lemmynsfw.com") continue;
+      if (seenPostIds.has(p.post.id)) continue;
+      seenPostIds.add(p.post.id);
+      posts.push(normalizePost(p));
+    }
+  }
+
+  return {
+    posts,
+    communities,
   };
 }

@@ -70,6 +70,53 @@ export function resolveCommunityParam(slug: string): string {
   return decoded;
 }
 
+export interface ParsedCommunitySearchQuery {
+  name: string;
+  host?: string;
+}
+
+const VALID_COMMUNITY_HOST_RE = /^[a-z0-9.-]+\.[a-z]{2,}$/i;
+
+/**
+ * Detects power-user community lookup queries such as:
+ * `!biscuits@feddit.uk`, `biscuits@feddit.uk`, `c/biscuits@feddit.uk`,
+ * `biscuits~feddit.uk`, `https://feddit.uk/c/biscuits`, `!biscuits`, or `c/biscuits`.
+ */
+export function parseCommunitySearchQuery(
+  rawQuery: string
+): ParsedCommunitySearchQuery | null {
+  const q = rawQuery.trim();
+  if (!q || /\s/.test(q)) return null;
+
+  const urlMatch = q.match(
+    /^https?:\/\/([^/\s]+)\/c\/([A-Za-z0-9_]+)(?:[/?#].*)?$/i
+  );
+  if (urlMatch) {
+    const host = urlMatch[1].toLowerCase();
+    if (VALID_COMMUNITY_HOST_RE.test(host)) {
+      return { name: urlMatch[2], host };
+    }
+    return null;
+  }
+
+  const qualifiedMatch = q.match(
+    /^(?:!|c\/)?([A-Za-z0-9_]+)[@~]([A-Za-z0-9.-]+\.[A-Za-z]{2,})$/i
+  );
+  if (qualifiedMatch) {
+    return {
+      name: qualifiedMatch[1],
+      host: qualifiedMatch[2].toLowerCase(),
+    };
+  }
+
+  const prefixedMatch = q.match(/^(?:!|c\/)([A-Za-z0-9_]+)$/i);
+  if (prefixedMatch) {
+    return { name: prefixedMatch[1] };
+  }
+
+  return null;
+}
+
 function getYouTubeEmbedUrl(url: string): string | undefined {
   try {
     const parsed = new URL(url);
@@ -387,4 +434,42 @@ export function dedupeCommunitiesByName(
     }
   }
   return Array.from(byName.values());
+}
+
+/**
+ * Ranks searched communities by query relevance (exact name > prefix > title match)
+ * weighted with monthly active users and subscriber count.
+ */
+export function rankSearchCommunities(
+  communities: CleanCommunity[],
+  query: string,
+  directSlug?: string
+): CleanCommunity[] {
+  const cleanQuery = stripDomain(query).toLowerCase();
+
+  const scoreOf = (c: CleanCommunity): number => {
+    let score = (c.activeMonth ?? 0) * 15 + c.subscribers;
+    if (directSlug && c.slug === directSlug) {
+      score += 50_000_000;
+    }
+    const name = c.name.toLowerCase();
+    const title = c.title.toLowerCase();
+    if (cleanQuery) {
+      if (name === cleanQuery) {
+        score += 5_000_000;
+      } else if (name.startsWith(cleanQuery)) {
+        score += 500_000;
+      } else if (name.includes(cleanQuery)) {
+        score += 100_000;
+      }
+      if (title === cleanQuery) {
+        score += 250_000;
+      } else if (title.includes(cleanQuery)) {
+        score += 50_000;
+      }
+    }
+    return score;
+  };
+
+  return [...communities].sort((a, b) => scoreOf(b) - scoreOf(a));
 }
