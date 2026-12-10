@@ -329,8 +329,16 @@ describe("TopLoadingRibbonView", () => {
     ).toBeInTheDocument();
 
     rerender(<TopLoadingRibbonView active={false} />);
+    // Brief handoff gap (<180ms) keeps ribbon active smoothly without double-flashing
     act(() => {
-      vi.advanceTimersByTime(300);
+      vi.advanceTimersByTime(100);
+    });
+    expect(
+      screen.getByRole("progressbar", { name: /Loading/i })
+    ).toBeInTheDocument();
+
+    act(() => {
+      vi.advanceTimersByTime(400);
     });
     expect(
       screen.queryByRole("progressbar", { name: /Loading/i })

@@ -37,17 +37,18 @@ export function TopLoadingRibbonView({ active }: { active: boolean }) {
       };
     }
 
+    // Grace window bridges brief handoff gaps (e.g. route commit -> client query start) so the ribbon never runs twice
     const doneTimer = window.setTimeout(() => {
       setProgress((prev) => {
         if (prev === 0) return 0;
         return 100;
       });
-    }, 0);
+    }, 180);
 
     const hideTimer = window.setTimeout(() => {
       setVisible(false);
       setProgress(0);
-    }, 260);
+    }, 440);
 
     return () => {
       window.clearTimeout(doneTimer);

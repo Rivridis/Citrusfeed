@@ -57,7 +57,7 @@ export function SearchResultsView({
   const queryClient = useQueryClient();
   const router = useRouter();
   const inputRef = useRef<HTMLInputElement>(null);
-  const { user, setSessionData, openLogin } = useAuthStore();
+  const { user, initialized, setSessionData, openLogin } = useAuthStore();
   const requestAdultConfirmation = usePreferencesStore(
     (s) => s.requestAdultConfirmation
   );
@@ -80,6 +80,7 @@ export function SearchResultsView({
       user?.fullHandle ?? "anon",
       includeNsfw,
     ],
+    staleTime: 60 * 1000,
     initialData:
       trimmedQuery &&
       initialCommunities &&
@@ -88,7 +89,7 @@ export function SearchResultsView({
       localNsfwFilter
         ? initialCommunities
         : undefined,
-    enabled: Boolean(trimmedQuery),
+    enabled: Boolean(trimmedQuery) && initialized,
     placeholderData: (prev) => prev,
     queryFn: async () => {
       const res = await fetch(
@@ -111,7 +112,8 @@ export function SearchResultsView({
       user?.fullHandle ?? "anon",
       includeNsfw,
     ],
-    enabled: Boolean(trimmedQuery),
+    staleTime: 60 * 1000,
+    enabled: Boolean(trimmedQuery) && initialized,
     placeholderData: (prev) => prev,
     queryFn: async () => {
       const res = await fetch(
@@ -175,7 +177,12 @@ export function SearchResultsView({
   };
 
   const posts = postsQuery.data ?? [];
-  const communities = communitiesQuery.data ?? [];
+  const communities = communitiesQuery.data ?? initialCommunities ?? [];
+  const waitingForPosts = Boolean(trimmedQuery) && (!initialized || postsQuery.isFetching);
+  const waitingForCommunities =
+    Boolean(trimmedQuery) &&
+    !initialCommunities &&
+    (!initialized || communitiesQuery.isFetching);
   const parsedHandle = parseCommunitySearchQuery(initialQuery);
   const topMatchedCommunity =
     communities[0] &&
@@ -347,7 +354,7 @@ export function SearchResultsView({
               {renderCommunityRow(topMatchedCommunity, true)}
             </div>
           )}
-          {posts.length === 0 && postsQuery.isFetching ? (
+          {posts.length === 0 && waitingForPosts ? (
             <SearchPostsSkeleton />
           ) : posts.length === 0 ? (
             !topMatchedCommunity && (
@@ -359,7 +366,7 @@ export function SearchResultsView({
             posts.map((post) => <PostCard key={post.id} post={post} />)
           )}
         </div>
-      ) : communities.length === 0 && communitiesQuery.isFetching ? (
+      ) : communities.length === 0 && waitingForCommunities ? (
         <SearchPostsSkeleton />
       ) : communities.length === 0 ? (
         <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-8 text-center text-sm text-[var(--text-secondary)] mx-3 lg:mx-0">
