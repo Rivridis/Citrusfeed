@@ -11,24 +11,38 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { CommunityAvatar } from "@/components/common/CommunityAvatar";
 import { VoteControl } from "@/components/common/VoteControl";
+import { PostActionsControl } from "@/components/post/PostActionsControl";
 import {
   formatCompactNumber,
   formatRelativeTime,
+  isOwnContent,
+  toUserSlug,
 } from "@/lib/lemmy/normalizers";
 import type { FeedPost } from "@/lib/lemmy/types";
+import { useAuthStore } from "@/stores/auth";
 import { PostMediaPreview } from "./PostMediaPreview";
 
 export function PostCard({
   post,
   hideCommunity = false,
+  showOwnerActions = false,
+  onPostUpdated,
+  onPostDeleted,
 }: {
   post: FeedPost;
   hideCommunity?: boolean;
+  showOwnerActions?: boolean;
+  onPostUpdated?: (updated: FeedPost) => void;
+  onPostDeleted?: (postId: number) => void;
 }) {
   const router = useRouter();
+  const user = useAuthStore((s) => s.user);
   const [copied, setCopied] = useState(false);
 
   const postUrl = `/post/${post.id}`;
+  const isOwnPost =
+    showOwnerActions &&
+    isOwnContent({ user, author: post.author, sourceHost: post.sourceHost });
 
   const handleShare = async (e: React.MouseEvent) => {
     e.preventDefault();
@@ -81,7 +95,14 @@ export function PostCard({
             <span aria-hidden="true">·</span>
           </>
         )}
-        <span>Posted by {post.author.handle}</span>
+        <Link
+          href={`/u/${toUserSlug(post.author)}`}
+          prefetch={false}
+          onClick={(e) => e.stopPropagation()}
+          className="hover:underline"
+        >
+          Posted by {post.author.handle}
+        </Link>
         <span aria-hidden="true">·</span>
         <time dateTime={post.publishedAt} suppressHydrationWarning>
           {formatRelativeTime(post.publishedAt)}
@@ -152,6 +173,14 @@ export function PostCard({
             </>
           )}
         </button>
+
+        {isOwnPost && (
+          <PostActionsControl
+            post={post}
+            onPostUpdated={onPostUpdated}
+            onPostDeleted={onPostDeleted}
+          />
+        )}
       </div>
     </article>
   );

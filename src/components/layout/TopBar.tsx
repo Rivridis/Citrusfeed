@@ -10,6 +10,7 @@ import {
   Moon,
   PanelLeftClose,
   PanelLeftOpen,
+  Plus,
   Search,
   Sparkles,
   Sun,
@@ -46,6 +47,13 @@ function getMobileTitle(pathname: string): string {
     return `c/${clean}`;
   }
   if (pathname.startsWith("/post/")) return "Discussion";
+  if (pathname === "/submit") return "Create Post";
+  if (pathname === "/profile") return "Profile";
+  if (pathname.startsWith("/u/")) {
+    const raw = decodeURIComponent(pathname.split("/")[2] ?? "");
+    const clean = raw.split("~")[0];
+    return `u/${clean}`;
+  }
   return "Citrusfeed";
 }
 
@@ -123,6 +131,12 @@ export function TopBar({ customTitle }: { customTitle?: string }) {
   };
 
   const pageTitle = customTitle || getMobileTitle(pathname);
+  const currentCommunitySlug = pathname.startsWith("/c/")
+    ? pathname.split("/")[2]
+    : undefined;
+  const submitHref = currentCommunitySlug
+    ? `/submit?community=${encodeURIComponent(currentCommunitySlug)}`
+    : "/submit";
 
   return (
     <header className="sticky top-0 z-40 h-14 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)]/95 backdrop-blur-md">
@@ -275,6 +289,30 @@ export function TopBar({ customTitle }: { customTitle?: string }) {
             </button>
 
             {user ? (
+              <Link
+                href={submitHref}
+                prefetch={false}
+                aria-label="Create post"
+                title="Create post"
+                className="inline-flex items-center gap-1 h-9 px-2.5 sm:px-3.5 rounded-full bg-[var(--bg-subtle)] hover:bg-[var(--bg-hover)] text-xs font-bold text-[var(--text-primary)] transition-colors"
+              >
+                <Plus className="h-4 w-4" />
+                <span className="hidden sm:inline">Create</span>
+              </Link>
+            ) : (
+              <button
+                type="button"
+                onClick={openLogin}
+                aria-label="Create post"
+                title="Sign in to create post"
+                className="inline-flex items-center gap-1 h-9 px-2.5 sm:px-3.5 rounded-full bg-[var(--bg-subtle)] hover:bg-[var(--bg-hover)] text-xs font-bold text-[var(--text-primary)] transition-colors cursor-pointer"
+              >
+                <Plus className="h-4 w-4" />
+                <span className="hidden sm:inline">Create</span>
+              </button>
+            )}
+
+            {user ? (
               <div className="relative ml-1" ref={userMenuRef}>
                 <button
                   type="button"
@@ -309,6 +347,15 @@ export function TopBar({ customTitle }: { customTitle?: string }) {
                         {user.fullHandle}
                       </div>
                     </div>
+                    <Link
+                      href="/profile"
+                      prefetch={false}
+                      onClick={() => setUserMenuOpen(false)}
+                      className="w-full flex items-center gap-2 px-3 py-2 text-left hover:bg-[var(--bg-hover)] text-[var(--text-primary)] font-medium"
+                    >
+                      <User className="h-3.5 w-3.5 text-[var(--accent)]" />
+                      <span>My Profile</span>
+                    </Link>
                     <button
                       type="button"
                       onClick={() => {

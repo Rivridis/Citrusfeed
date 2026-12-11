@@ -12,9 +12,8 @@ import { useState } from "react";
 import { MarkdownContent } from "@/components/common/MarkdownContent";
 import { VoteControl } from "@/components/common/VoteControl";
 import {
-  extractHost,
   formatRelativeTime,
-  stripDomain,
+  isOwnContent,
 } from "@/lib/lemmy/normalizers";
 import type { CommentNode } from "@/lib/lemmy/types";
 import { cn } from "@/lib/utils";
@@ -67,19 +66,14 @@ export function CommentItem({
   const [actionError, setActionError] = useState<string | null>(null);
 
   const isOp = comment.author.id === postAuthorId && !comment.deleted;
-  const authorActorHost = extractHost(comment.author.actorId);
-  const authorFullHandle = authorActorHost
-    ? `${stripDomain(comment.author.handle)}@${authorActorHost}`.toLowerCase()
-    : undefined;
-  const isOwnComment = Boolean(
-    user &&
-      !comment.removed &&
-      !comment.deleted &&
-      ((comment.sourceHost === user.instanceHost &&
-        comment.author.id === user.id) ||
-        (authorFullHandle &&
-          user.fullHandle.toLowerCase() === authorFullHandle))
-  );
+  const isOwnComment =
+    !comment.removed &&
+    !comment.deleted &&
+    isOwnContent({
+      user,
+      author: comment.author,
+      sourceHost: comment.sourceHost,
+    });
   const totalChildren = countDescendants(comment);
   const lineColor = THREAD_COLORS[depth % THREAD_COLORS.length];
 

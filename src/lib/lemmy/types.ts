@@ -24,11 +24,23 @@ export interface RawLemmyPerson {
   name: string;
   display_name?: string;
   avatar?: string;
+  banner?: string;
+  bio?: string;
   banned?: boolean;
   published: string;
   actor_id: string;
   bot_account?: boolean;
   deleted?: boolean;
+}
+
+export interface RawLemmyPersonView {
+  person: RawLemmyPerson;
+  counts: {
+    person_id: number;
+    post_count: number;
+    comment_count: number;
+  };
+  is_admin?: boolean;
 }
 
 export interface RawLemmyPost {
@@ -106,6 +118,11 @@ export interface RawLemmyCommentView {
     distinguished?: boolean;
   };
   creator: RawLemmyPerson;
+  post?: {
+    id: number;
+    name: string;
+  };
+  community?: RawLemmyCommunity;
   creator_is_moderator?: boolean;
   creator_is_admin?: boolean;
   my_vote?: number;
@@ -228,4 +245,27 @@ export interface PostDetailData {
 export interface SearchData {
   posts: FeedPost[];
   communities: CleanCommunity[];
+}
+
+export interface ProfileCommentItem extends CommentNode {
+  postTitle?: string;
+  communitySlug?: string;
+  communityHandle?: string;
+}
+
+export interface UserProfilePerson extends CleanAuthor {
+  bio?: string;
+  banner?: string;
+  publishedAt: string;
+  fullHandle: string;
+  instanceHost: string;
+  postCount: number;
+  commentCount: number;
+  isAdmin?: boolean;
+}
+
+export interface UserProfileData {
+  person: UserProfilePerson;
+  posts: FeedPost[];
+  comments: ProfileCommentItem[];
 }

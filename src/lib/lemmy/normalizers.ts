@@ -43,6 +43,60 @@ export function formatAuthorHandle(name: string): string {
   return stripDomain(name);
 }
 
+/** Maps a Lemmy person to a collision-safe URL slug */
+export function toUserSlug(person: {
+  handle: string;
+  actorId?: string;
+}): string {
+  const cleanName = stripDomain(person.handle);
+  const host = extractHost(person.actorId);
+  if (host && host !== "lemmy.world") {
+    return `${cleanName}~${host}`;
+  }
+  return cleanName;
+}
+
+/** Resolves a route /u/[slug] param into `{ username, instanceHost? }` */
+export function resolveUserParam(slug: string): {
+  username: string;
+  instanceHost?: string;
+} {
+  const decoded = decodeURIComponent(slug).trim().replace(/^@/, "");
+  if (decoded.includes("~")) {
+    const idx = decoded.indexOf("~");
+    return {
+      username: decoded.slice(0, idx),
+      instanceHost: decoded.slice(idx + 1).toLowerCase() || undefined,
+    };
+  }
+  if (decoded.includes("@")) {
+    const idx = decoded.indexOf("@");
+    return {
+      username: decoded.slice(0, idx),
+      instanceHost: decoded.slice(idx + 1).toLowerCase() || undefined,
+    };
+  }
+  return { username: decoded };
+}
+
+/** Checks whether the currently signed-in user owns a post or comment */
+export function isOwnContent(params: {
+  user: { id: number; instanceHost: string; fullHandle: string } | null;
+  author: { id: number; handle: string; actorId?: string };
+  sourceHost?: string;
+}): boolean {
+  const { user, author, sourceHost } = params;
+  if (!user) return false;
+  const authorActorHost = extractHost(author.actorId);
+  const authorFullHandle = authorActorHost
+    ? `${stripDomain(author.handle)}@${authorActorHost}`.toLowerCase()
+    : undefined;
+  return Boolean(
+    (sourceHost === user.instanceHost && author.id === user.id) ||
+      (authorFullHandle && user.fullHandle.toLowerCase() === authorFullHandle)
+  );
+}
+
 /** Maps a Lemmy community to a collision-safe URL slug without exposing @ in the UI */
 export function toCommunitySlug(community: {
   name: string;

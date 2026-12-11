@@ -221,6 +221,16 @@ export function friendlyLemmyError(
     couldnt_find_post: "Could not locate that post on your server.",
     couldnt_find_comment: "Could not locate that comment on your server.",
     no_comment_edit_allowed: "You can only edit or delete your own comments.",
+    no_post_edit_allowed: "You can only edit or delete your own posts.",
+    only_mods_can_post_in_community:
+      "Only moderators can post in this community.",
+    community_is_posting_restricted:
+      "Posting is restricted to moderators in this community.",
+    community_is_banned: "This community is currently unavailable for posting.",
+    invalid_url: "Please enter a valid http:// or https:// URL.",
+    post_title_too_long: "Post title exceeds this server's character limit.",
+    not_logged_in: "Your session expired. Please sign in again.",
+    image_upload_failed: "Could not upload image. Please try another file.",
   };
 
   const mapped = map[cleanCode];

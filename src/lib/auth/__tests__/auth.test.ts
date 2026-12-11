@@ -5,12 +5,16 @@ import {
   SIGNUP_INSTANCES,
 } from "@/config/instances";
 import {
+  createPostOnInstance,
+  deletePostOnInstance,
+  editPostOnInstance,
   fetchAuthenticatedUserSite,
   getRotatedSignupConfig,
   loginToInstance,
   registerOnInstance,
+  uploadImageToInstance,
 } from "@/lib/lemmy/auth-api";
-import { getFeedPosts } from "@/lib/lemmy/client";
+import { getFeedPosts, getUserProfile } from "@/lib/lemmy/client";
 import {
   parseLemmyResponseBody,
   pickPrioritizedLoginFailure,
@@ -423,6 +427,183 @@ describe("Signup rotation and login parsing", () => {
     const feed = await getFeedPosts({ listing: "Popular", sort: "New" });
     expect(String(fetchMock.mock.calls[2]?.[0])).toContain("show_nsfw=false");
     expect(feed.posts.map((p) => p.id)).toEqual([1]);
+
+    vi.unstubAllGlobals();
+  });
+
+  it("resolves federated communities when creating, editing, deleting posts, uploading images, and loading user profiles", async () => {
+    const samplePostView = {
+      post: {
+        id: 55,
+        name: "My New Post",
+        body: "Hello **Citrusfeed**",
+        creator_id: 10,
+        community_id: 77,
+        removed: false,
+        locked: false,
+        published: "2026-01-01T00:00:00Z",
+        deleted: false,
+        nsfw: false,
+        ap_id: "https://sh.itjust.works/post/55",
+      },
+      creator: {
+        id: 10,
+        name: "alex",
+        display_name: "Alex",
+        published: "2025-01-01T00:00:00Z",
+        actor_id: "https://sh.itjust.works/u/alex",
+      },
+      community: {
+        id: 77,
+        name: "games",
+        title: "Games",
+        nsfw: false,
+        actor_id: "https://lemmy.world/c/games",
+      },
+      counts: {
+        post_id: 55,
+        comments: 0,
+        score: 1,
+        upvotes: 1,
+        downvotes: 0,
+        published: "2026-01-01T00:00:00Z",
+      },
+    };
+
+    const fetchMock = vi
+      .fn()
+      // 1. createPostOnInstance -> community?name=games@lemmy.world fails, falls back to resolve_object
+      .mockResolvedValueOnce({
+        ok: false,
+        status: 404,
+        text: async () => JSON.stringify({ error: "couldnt_find_community" }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        text: async () =>
+          JSON.stringify({
+            community: {
+              community: {
+                id: 77,
+                name: "games",
+                title: "Games",
+                nsfw: false,
+                actor_id: "https://lemmy.world/c/games",
+              },
+            },
+          }),
+      })
+      // 3. POST /api/v3/post
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify({ post_view: samplePostView }),
+      })
+      // 4. PUT /api/v3/post (same sourceHost sh.itjust.works, no resolve_object needed)
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        text: async () =>
+          JSON.stringify({
+            post_view: {
+              ...samplePostView,
+              post: { ...samplePostView.post, name: "Edited Post Title" },
+            },
+          }),
+      })
+      // 5. POST /api/v3/post/delete
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        text: async () =>
+          JSON.stringify({
+            post_view: {
+              ...samplePostView,
+              post: { ...samplePostView.post, deleted: true },
+            },
+          }),
+      })
+      // 6. POST /pictrs/image
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        text: async () =>
+          JSON.stringify({
+            msg: "ok",
+            files: [{ file: "photo123.webp", delete_token: "del-1" }],
+          }),
+      })
+      // 7. GET /api/v3/user
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          person_view: {
+            person: samplePostView.creator,
+            counts: { person_id: 10, post_count: 1, comment_count: 0 },
+          },
+          posts: [
+            samplePostView,
+            {
+              ...samplePostView,
+              post: { ...samplePostView.post, id: 56, nsfw: true },
+            },
+          ],
+          comments: [],
+        }),
+      });
+
+    vi.stubGlobal("fetch", fetchMock);
+
+    const created = await createPostOnInstance({
+      instanceHost: "sh.itjust.works",
+      jwt: "jwt-1",
+      lemmyName: "games@lemmy.world",
+      title: "My New Post",
+      body: "Hello **Citrusfeed**",
+      nsfw: false,
+    });
+    expect(created.id).toBe(55);
+    expect(created.title).toBe("My New Post");
+    const createBody = JSON.parse(
+      String(fetchMock.mock.calls[2]?.[1]?.body ?? "{}")
+    );
+    expect(createBody.community_id).toBe(77);
+
+    const edited = await editPostOnInstance({
+      instanceHost: "sh.itjust.works",
+      jwt: "jwt-1",
+      postId: 55,
+      title: "Edited Post Title",
+      body: "Updated",
+      sourceHost: "sh.itjust.works",
+    });
+    expect(edited.title).toBe("Edited Post Title");
+
+    await expect(
+      deletePostOnInstance({
+        instanceHost: "sh.itjust.works",
+        jwt: "jwt-1",
+        postId: 55,
+        sourceHost: "sh.itjust.works",
+      })
+    ).resolves.toBeUndefined();
+
+    const uploaded = await uploadImageToInstance({
+      instanceHost: "sh.itjust.works",
+      jwt: "jwt-1",
+      file: new Blob(["fake-image"], { type: "image/webp" }),
+      filename: "photo.webp",
+    });
+    expect(uploaded.url).toBe("https://sh.itjust.works/pictrs/image/photo123.webp");
+
+    const profile = await getUserProfile({
+      slug: "alex~sh.itjust.works",
+      includeNsfw: false,
+    });
+    expect(profile.person.fullHandle).toBe("alex@sh.itjust.works");
+    expect(profile.posts.map((p) => p.id)).toEqual([55]);
 
     vi.unstubAllGlobals();
   });

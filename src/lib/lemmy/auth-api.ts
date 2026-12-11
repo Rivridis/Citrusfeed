@@ -13,6 +13,7 @@ import {
   extractHost,
   formatAuthorHandle,
   formatCommunityHandle,
+  normalizePost,
   normalizeSingleComment,
   normalizeVote,
   stripDomain,
@@ -20,6 +21,7 @@ import {
 } from "./normalizers";
 import type {
   CommentNode,
+  FeedPost,
   RawLemmyCommentView,
   RawLemmyCommunity,
   RawLemmyPerson,
@@ -467,15 +469,14 @@ interface RawResolveObjectRes {
 
 /**
  * Resolves a community handle (`games@lemmy.world` or `technology`) to its
- * local database ID on the user's home instance, then calls `/community/follow`.
+ * local database record on the user's home instance.
  */
-export async function followCommunityOnInstance(params: {
+async function resolveLocalCommunity(params: {
   instanceHost: string;
   jwt: string;
   lemmyName: string;
-  follow: boolean;
-}): Promise<SubscribedCommunitySummary> {
-  const { instanceHost, jwt, lemmyName, follow } = params;
+}): Promise<RawLemmyCommunity> {
+  const { instanceHost, jwt, lemmyName } = params;
   const authHeader = { Authorization: `Bearer ${jwt}` };
 
   let localCommunity: RawLemmyCommunity | undefined;
@@ -501,6 +502,27 @@ export async function followCommunityOnInstance(params: {
   if (!localCommunity) {
     throw new Error(`Could not find community ${lemmyName}`);
   }
+
+  return localCommunity;
+}
+
+/**
+ * Resolves a community handle (`games@lemmy.world` or `technology`) to its
+ * local database ID on the user's home instance, then calls `/community/follow`.
+ */
+export async function followCommunityOnInstance(params: {
+  instanceHost: string;
+  jwt: string;
+  lemmyName: string;
+  follow: boolean;
+}): Promise<SubscribedCommunitySummary> {
+  const { instanceHost, jwt, lemmyName, follow } = params;
+  const authHeader = { Authorization: `Bearer ${jwt}` };
+  const localCommunity = await resolveLocalCommunity({
+    instanceHost,
+    jwt,
+    lemmyName,
+  });
 
   const followRes = await lemmyJsonFetch<RawCommunityDetailRes>(
     instanceHost,
@@ -806,4 +828,220 @@ export async function deleteCommentOnInstance(params: {
   }
 
   return normalizeSingleComment(res.data.comment_view, instanceHost);
+}
+
+export async function createPostOnInstance(params: {
+  instanceHost: string;
+  jwt: string;
+  lemmyName: string;
+  title: string;
+  body?: string;
+  url?: string;
+  nsfw?: boolean;
+}): Promise<FeedPost> {
+  const { instanceHost, jwt, lemmyName, title, body, url, nsfw } = params;
+  const localCommunity = await resolveLocalCommunity({
+    instanceHost,
+    jwt,
+    lemmyName,
+  });
+
+  const res = await lemmyJsonFetch<{ post_view?: RawLemmyPostView }>(
+    instanceHost,
+    "post",
+    {
+      method: "POST",
+      headers: { Authorization: `Bearer ${jwt}` },
+      body: JSON.stringify({
+        community_id: localCommunity.id,
+        name: title,
+        ...(body ? { body } : {}),
+        ...(url ? { url } : {}),
+        ...(nsfw !== undefined ? { nsfw } : {}),
+      }),
+    }
+  );
+
+  if (!res.ok || !res.data.post_view) {
+    throw new Error(
+      friendlyLemmyError(
+        res.data.error ?? "",
+        "Could not create post.",
+        res.data.message
+      )
+    );
+  }
+
+  return normalizePost(res.data.post_view, instanceHost);
+}
+
+export async function editPostOnInstance(params: {
+  instanceHost: string;
+  jwt: string;
+  postId: number;
+  title: string;
+  body?: string;
+  url?: string;
+  nsfw?: boolean;
+  apId?: string;
+  sourceHost?: string;
+}): Promise<FeedPost> {
+  const {
+    instanceHost,
+    jwt,
+    postId,
+    title,
+    body,
+    url,
+    nsfw,
+    apId,
+    sourceHost,
+  } = params;
+  const localPostId = await resolveLocalObjectId({
+    instanceHost,
+    jwt,
+    kind: "post",
+    id: postId,
+    apId,
+    sourceHost,
+  });
+
+  const res = await lemmyJsonFetch<{ post_view?: RawLemmyPostView }>(
+    instanceHost,
+    "post",
+    {
+      method: "PUT",
+      headers: { Authorization: `Bearer ${jwt}` },
+      body: JSON.stringify({
+        post_id: localPostId,
+        name: title,
+        body: body ?? "",
+        ...(url !== undefined ? { url } : {}),
+        ...(nsfw !== undefined ? { nsfw } : {}),
+      }),
+    }
+  );
+
+  if (!res.ok || !res.data.post_view) {
+    throw new Error(
+      friendlyLemmyError(
+        res.data.error ?? "",
+        "Could not update post.",
+        res.data.message
+      )
+    );
+  }
+
+  return normalizePost(res.data.post_view, instanceHost);
+}
+
+export async function deletePostOnInstance(params: {
+  instanceHost: string;
+  jwt: string;
+  postId: number;
+  apId?: string;
+  sourceHost?: string;
+}): Promise<void> {
+  const { instanceHost, jwt, postId, apId, sourceHost } = params;
+  const localPostId = await resolveLocalObjectId({
+    instanceHost,
+    jwt,
+    kind: "post",
+    id: postId,
+    apId,
+    sourceHost,
+  });
+
+  const res = await lemmyJsonFetch<{ post_view?: RawLemmyPostView }>(
+    instanceHost,
+    "post/delete",
+    {
+      method: "POST",
+      headers: { Authorization: `Bearer ${jwt}` },
+      body: JSON.stringify({
+        post_id: localPostId,
+        deleted: true,
+      }),
+    }
+  );
+
+  if (!res.ok) {
+    throw new Error(
+      friendlyLemmyError(
+        res.data.error ?? "",
+        "Could not delete post.",
+        res.data.message
+      )
+    );
+  }
+}
+
+interface RawPictrsUploadResponse {
+  msg?: string;
+  error?: string;
+  files?: Array<{
+    file: string;
+    delete_token?: string;
+  }>;
+}
+
+export async function uploadImageToInstance(params: {
+  instanceHost: string;
+  jwt: string;
+  file: Blob;
+  filename: string;
+}): Promise<{ url: string; deleteToken?: string }> {
+  const cleanHost = params.instanceHost.trim().toLowerCase();
+  if (!isAllowedInstanceHost(cleanHost)) {
+    throw new Error("Invalid server address");
+  }
+
+  const formData = new FormData();
+  formData.append("images[]", params.file, params.filename);
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 20_000);
+
+  try {
+    const res = await fetch(`https://${cleanHost}/pictrs/image`, {
+      method: "POST",
+      headers: {
+        Accept: "application/json",
+        Authorization: `Bearer ${params.jwt}`,
+        Cookie: `jwt=${params.jwt}`,
+        "User-Agent": "Citrusfeed/1.0 (Lemmy Web Client)",
+      },
+      body: formData,
+      signal: controller.signal,
+      cache: "no-store",
+    });
+
+    const text = await res.text();
+    const data = parseLemmyResponseBody<RawPictrsUploadResponse>(
+      text,
+      res.status
+    );
+    const uploaded = data.files?.[0];
+    if (!res.ok || !uploaded?.file) {
+      throw new Error(
+        friendlyLemmyError(
+          data.error ?? "image_upload_failed",
+          "Could not upload image. Please try another file.",
+          data.msg
+        )
+      );
+    }
+
+    const filePath = uploaded.file;
+    const url = /^https?:\/\//i.test(filePath)
+      ? filePath
+      : `https://${cleanHost}/pictrs/image/${filePath}`;
+
+    return {
+      url,
+      deleteToken: uploaded.delete_token,
+    };
+  } finally {
+    clearTimeout(timer);
+  }
 }

@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { isAllowedInstanceHost } from "@/config/instances";
 import {
   TOPIC_CATEGORIES,
   TOPIC_DISCOVERY_KEYWORDS,
@@ -8,12 +9,18 @@ import {
   buildCommentTree,
   dedupeCommunitiesByName,
   extractHost,
+  formatAuthorHandle,
+  formatCommunityHandle,
   isExplicitlyDormant,
   normalizeCommunity,
   normalizePost,
+  normalizeSingleComment,
   parseCommunitySearchQuery,
   rankSearchCommunities,
   resolveCommunityParam,
+  resolveUserParam,
+  stripDomain,
+  toCommunitySlug,
 } from "./normalizers";
 import type {
   CleanCommunity,
@@ -23,11 +30,14 @@ import type {
   FeedPost,
   FeedSort,
   PostDetailData,
+  ProfileCommentItem,
   RawLemmyCommentView,
   RawLemmyCommunityView,
+  RawLemmyPersonView,
   RawLemmyPostView,
   SearchData,
   TopPeriod,
+  UserProfileData,
 } from "./types";
 
 const DEFAULT_GATEWAY = "https://lemmy.world";
@@ -927,5 +937,148 @@ export async function searchAll(options: {
   return {
     posts,
     communities,
+  };
+}
+
+interface RawPersonDetailsResponse {
+  person_view?: RawLemmyPersonView;
+  posts?: RawLemmyPostView[];
+  comments?: RawLemmyCommentView[];
+}
+
+export async function getUserProfile(options: {
+  slug: string;
+  sort?: FeedSort;
+  page?: number;
+  limit?: number;
+  includeNsfw?: boolean;
+  auth?: { jwt: string; instanceHost: string };
+}): Promise<UserProfileData> {
+  const {
+    slug,
+    sort = "New",
+    page = 1,
+    limit = 20,
+    includeNsfw = false,
+    auth,
+  } = options;
+
+  const { username, instanceHost: targetHost } = resolveUserParam(slug);
+  const qualifiedUsername = targetHost ? `${username}@${targetHost}` : username;
+  const lemmySort = sort === "Top" ? "TopAll" : sort === "Hot" ? "Hot" : "New";
+  const sourceHost = auth?.instanceHost ?? extractHost(getGatewayUrl());
+
+  let data: RawPersonDetailsResponse | undefined;
+
+  if (auth) {
+    try {
+      const candidate =
+        !targetHost || targetHost === auth.instanceHost
+          ? username
+          : qualifiedUsername;
+      data = await fetchWithAuthOrGateway<RawPersonDetailsResponse>(
+        "user",
+        { username: candidate, sort: lemmySort, page, limit },
+        auth,
+        15,
+        10_000
+      );
+    } catch {
+      // Fall back to target host or gateway below if federated user isn't cached yet
+    }
+  }
+
+  if (!data?.person_view) {
+    if (
+      targetHost &&
+      targetHost !== extractHost(getGatewayUrl()) &&
+      isAllowedInstanceHost(targetHost)
+    ) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 8_000);
+      try {
+        const res = await fetch(
+          `https://${targetHost}/api/v3/user?username=${encodeURIComponent(
+            username
+          )}&sort=${encodeURIComponent(lemmySort)}&page=${page}&limit=${limit}`,
+          {
+            method: "GET",
+            headers: {
+              Accept: "application/json",
+              "User-Agent": "Citrusfeed/1.0 (Read-Only Web Client)",
+            },
+            signal: controller.signal,
+            next: { revalidate: 30 },
+          }
+        );
+        if (res.ok) {
+          data = (await res.json()) as RawPersonDetailsResponse;
+        }
+      } finally {
+        clearTimeout(timer);
+      }
+    } else {
+      data = await fetchLemmy<RawPersonDetailsResponse>(
+        "user",
+        { username: qualifiedUsername, sort: lemmySort, page, limit },
+        20
+      );
+    }
+  }
+
+  if (!data?.person_view?.person) {
+    throw new Error("User profile not found.");
+  }
+
+  const pv = data.person_view;
+  const p = pv.person;
+  const personHost =
+    extractHost(p.actor_id) || targetHost || sourceHost || "lemmy.world";
+  const cleanName = stripDomain(p.name);
+
+  const posts = (data.posts ?? [])
+    .filter(
+      (item) =>
+        !item.post.removed &&
+        !item.post.deleted &&
+        (includeNsfw || (!item.post.nsfw && !item.community.nsfw))
+    )
+    .map((item) => normalizePost(item, sourceHost));
+
+  const comments: ProfileCommentItem[] = (data.comments ?? [])
+    .filter(
+      (item) =>
+        !item.comment.removed &&
+        !item.comment.deleted &&
+        (includeNsfw || !item.community?.nsfw)
+    )
+    .map((item) => ({
+      ...normalizeSingleComment(item, sourceHost),
+      postTitle: item.post?.name,
+      communitySlug: item.community ? toCommunitySlug(item.community) : undefined,
+      communityHandle: item.community
+        ? formatCommunityHandle(item.community.name)
+        : undefined,
+    }));
+
+  return {
+    person: {
+      id: p.id,
+      handle: formatAuthorHandle(cleanName),
+      displayName: p.display_name || cleanName,
+      avatar: p.avatar,
+      banner: p.banner,
+      bio: p.bio,
+      actorId: p.actor_id,
+      isBot: p.bot_account,
+      isAdmin: pv.is_admin,
+      publishedAt: p.published,
+      instanceHost: personHost,
+      fullHandle: `${cleanName}@${personHost}`,
+      postCount: pv.counts?.post_count ?? posts.length,
+      commentCount: pv.counts?.comment_count ?? comments.length,
+    },
+    posts,
+    comments,
   };
 }

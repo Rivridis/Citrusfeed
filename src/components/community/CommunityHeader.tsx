@@ -1,5 +1,7 @@
 "use client";
 
+import { Plus } from "lucide-react";
+import Link from "next/link";
 import { useState } from "react";
 import { CommunityAvatar } from "@/components/common/CommunityAvatar";
 import { formatCompactNumber } from "@/lib/lemmy/normalizers";
@@ -62,7 +64,15 @@ export function CommunityView({
                 members
               </p>
             </div>
-            <div className="pt-7 sm:pt-9 shrink-0">
+            <div className="pt-7 sm:pt-9 shrink-0 flex items-center gap-2">
+              <Link
+                href={`/submit?community=${encodeURIComponent(community.slug)}`}
+                prefetch={false}
+                className="inline-flex items-center gap-1 h-8 px-3 sm:px-3.5 rounded-full bg-[var(--bg-subtle)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] text-xs font-bold text-[var(--text-primary)] transition-colors"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                <span>Create Post</span>
+              </Link>
               <SubscribeButton
                 community={{
                   ...community,

@@ -26,13 +26,17 @@ import {
   shouldTrackApiFetch,
   TopLoadingRibbonView,
 } from "@/components/layout/TopLoadingRibbon";
-import type { CommentNode, FeedPost } from "@/lib/lemmy/types";
+import { CreatePostView } from "@/components/post/CreatePostView";
+import { ProfileView } from "@/components/profile/ProfileView";
+import type { CommentNode, FeedPost, UserProfileData } from "@/lib/lemmy/types";
 import { useAuthStore } from "@/stores/auth";
 import { usePreferencesStore } from "@/stores/preferences";
 
+const mockRouterPush = vi.fn();
+
 vi.mock("next/navigation", () => ({
   useRouter: () => ({
-    push: vi.fn(),
+    push: mockRouterPush,
     back: vi.fn(),
   }),
   usePathname: () => "/",
@@ -1109,5 +1113,291 @@ describe("Global NSFW toggle & feed filtering", () => {
       await Promise.resolve();
     });
     expect(String(fetchMock.mock.calls[0]?.[0])).toContain("nsfw=1");
+  });
+});
+
+describe("CreatePostView & ProfileView", () => {
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+    mockRouterPush.mockClear();
+  });
+
+  it("creates a Markdown text post and an uploaded image post via /submit", async () => {
+    useAuthStore.setState({
+      initialized: true,
+      user: {
+        id: 5,
+        username: "tester",
+        handle: "tester",
+        displayName: "Tester",
+        instanceHost: "lemmy.world",
+        fullHandle: "tester@lemmy.world",
+        showNsfw: false,
+      },
+      subscribedCommunities: [
+        {
+          id: 1,
+          slug: "games",
+          handle: "c/games",
+          name: "games",
+          title: "Games",
+          nsfw: false,
+          lemmyName: "games@lemmy.world",
+        },
+      ],
+    });
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url === "/api/lemmy/upload") {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            url: "https://lemmy.world/pictrs/image/uploaded.png",
+          }),
+        } as Response;
+      }
+      if (url === "/api/lemmy/posts/create") {
+        return {
+          ok: true,
+          status: 201,
+          json: async () => ({
+            post: {
+              id: 888,
+              title: "Image Showcase",
+              publishedAt: "2026-01-01T12:00:00Z",
+              nsfw: false,
+              pinned: false,
+              locked: false,
+              score: 1,
+              commentsCount: 0,
+              community: {
+                id: 1,
+                slug: "games",
+                handle: "c/games",
+                name: "games",
+                title: "Games",
+                nsfw: false,
+              },
+              author: { id: 5, handle: "tester", displayName: "Tester" },
+              media: {
+                kind: "image",
+                images: ["https://lemmy.world/pictrs/image/uploaded.png"],
+              },
+            },
+          }),
+        } as Response;
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const qc = new QueryClient();
+    render(
+      <QueryClientProvider client={qc}>
+        <CreatePostView
+          initialCommunity={{
+            id: 1,
+            slug: "games",
+            handle: "c/games",
+            name: "games",
+            title: "Games",
+            nsfw: false,
+            subscribers: 1000,
+            postsCount: 50,
+            sourceAddress: "!games@lemmy.world",
+          }}
+        />
+      </QueryClientProvider>
+    );
+
+    // Check Markdown preview on Text tab
+    fireEvent.change(screen.getByLabelText("Title"), {
+      target: { value: "Image Showcase" },
+    });
+    fireEvent.change(screen.getByLabelText(/Body \(Markdown\)/i), {
+      target: { value: "Some **bold** details" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /Preview/i }));
+    expect(screen.getByText("bold", { selector: "strong" })).toBeInTheDocument();
+
+    // Switch to Image tab and upload a file
+    fireEvent.click(screen.getByRole("button", { name: /^Image$/i }));
+    const fileInput = screen.getByLabelText("Choose image file");
+    const file = new File(["img-bytes"], "screenshot.png", {
+      type: "image/png",
+    });
+    fireEvent.change(fileInput, { target: { files: [file] } });
+
+    expect(await screen.findByText("screenshot.png")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /^Post$/i }));
+
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/lemmy/posts/create",
+      expect.objectContaining({
+        method: "POST",
+        body: JSON.stringify({
+          lemmyName: "games@lemmy.world",
+          title: "Image Showcase",
+          body: "Some **bold** details",
+          url: "https://lemmy.world/pictrs/image/uploaded.png",
+          nsfw: false,
+        }),
+      })
+    );
+    expect(mockRouterPush).toHaveBeenCalledWith("/post/888");
+  });
+
+  it("renders ProfileView with Posts & Comments tabs and allows editing and deleting own posts", async () => {
+    useAuthStore.setState({
+      initialized: true,
+      user: {
+        id: 5,
+        username: "tester",
+        handle: "tester",
+        displayName: "Tester",
+        instanceHost: "lemmy.world",
+        fullHandle: "tester@lemmy.world",
+        showNsfw: false,
+      },
+    });
+
+    const initialProfile: UserProfileData = {
+      person: {
+        id: 5,
+        handle: "tester",
+        displayName: "Tester",
+        actorId: "https://lemmy.world/u/tester",
+        publishedAt: "2025-01-01T00:00:00Z",
+        instanceHost: "lemmy.world",
+        fullHandle: "tester@lemmy.world",
+        postCount: 1,
+        commentCount: 1,
+      },
+      posts: [
+        {
+          id: 301,
+          sourceHost: "lemmy.world",
+          title: "Original Post Title",
+          body: "Original post body",
+          publishedAt: "2026-01-01T12:00:00Z",
+          nsfw: false,
+          pinned: false,
+          locked: false,
+          score: 5,
+          commentsCount: 1,
+          community: {
+            id: 1,
+            slug: "games",
+            handle: "c/games",
+            name: "games",
+            title: "Games",
+            nsfw: false,
+          },
+          author: {
+            id: 5,
+            handle: "tester",
+            displayName: "Tester",
+            actorId: "https://lemmy.world/u/tester",
+          },
+          media: { kind: "text", images: [] },
+        },
+      ],
+      comments: [
+        {
+          id: 401,
+          postId: 301,
+          postTitle: "Original Post Title",
+          communitySlug: "games",
+          communityHandle: "c/games",
+          content: "Comment on my post",
+          publishedAt: "2026-01-01T12:10:00Z",
+          score: 2,
+          childCount: 0,
+          depth: 0,
+          removed: false,
+          deleted: false,
+          distinguished: false,
+          author: { id: 5, handle: "tester", displayName: "Tester" },
+          children: [],
+        },
+      ],
+    };
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url === "/api/lemmy/posts/manage" && init?.method === "PATCH") {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            post: {
+              ...initialProfile.posts[0],
+              title: "Updated Post Title",
+              body: "Updated post body",
+            },
+          }),
+        } as Response;
+      }
+      if (url === "/api/lemmy/posts/manage" && init?.method === "DELETE") {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ deleted: true, postId: 301 }),
+        } as Response;
+      }
+      if (url.startsWith("/api/lemmy/profile")) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => initialProfile,
+        } as Response;
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const qc = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+
+    render(
+      <QueryClientProvider client={qc}>
+        <ProfileView
+          slug="tester~lemmy.world"
+          initialProfile={initialProfile}
+          initialIncludeNsfw={false}
+          initialHasSession={true}
+        />
+      </QueryClientProvider>
+    );
+
+    expect(screen.getByText("Original Post Title")).toBeInTheDocument();
+
+    // Edit post inline from ProfileView
+    fireEvent.click(screen.getByRole("button", { name: /^Edit$/i }));
+    fireEvent.change(screen.getByDisplayValue("Original Post Title"), {
+      target: { value: "Updated Post Title" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /^Save$/i }));
+
+    expect(await screen.findByText("Updated Post Title")).toBeInTheDocument();
+
+    // Delete post inline from ProfileView
+    fireEvent.click(screen.getByRole("button", { name: /^Delete$/i }));
+    fireEvent.click(screen.getByRole("button", { name: /^Yes$/i }));
+
+    expect(await screen.findByText("No posts yet.")).toBeInTheDocument();
+
+    // Switch to Comments tab
+    fireEvent.click(screen.getByRole("button", { name: /Comments \(1\)/i }));
+    expect(screen.getByText("Comment on my post")).toBeInTheDocument();
   });
 });

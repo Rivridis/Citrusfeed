@@ -1,6 +1,6 @@
 "use client";
 
-import { ChevronDown, Info, Users } from "lucide-react";
+import { ChevronDown, Info, Plus, Users } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { CommunityAvatar } from "@/components/common/CommunityAvatar";
@@ -105,13 +105,23 @@ export function CommunityInfoPanel({
             </Link>
           </div>
         ) : (
-          <SubscribeButton
-            community={{
-              ...community,
-              lemmyName: community.sourceAddress.replace(/^!/, ""),
-            }}
-            className="w-full"
-          />
+          <div className="flex items-center gap-2">
+            <SubscribeButton
+              community={{
+                ...community,
+                lemmyName: community.sourceAddress.replace(/^!/, ""),
+              }}
+              className="flex-1"
+            />
+            <Link
+              href={`/submit?community=${encodeURIComponent(community.slug)}`}
+              prefetch={false}
+              className="flex-1 flex items-center justify-center gap-1.5 h-8 rounded-full bg-[var(--bg-subtle)] hover:bg-[var(--bg-hover)] text-[var(--text-primary)] text-xs font-bold transition-colors"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              Create Post
+            </Link>
+          </div>
         )}
 
         {/* Quiet disclosure for underlying source address */}

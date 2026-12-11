@@ -16,17 +16,30 @@ import { CommunityAvatar } from "@/components/common/CommunityAvatar";
 import { VoteControl } from "@/components/common/VoteControl";
 import { CommunityInfoPanel } from "@/components/community/CommunityInfoPanel";
 import { PostMediaPreview } from "@/components/feed/PostMediaPreview";
+import { PostActionsControl } from "@/components/post/PostActionsControl";
 import {
   formatCompactNumber,
   formatRelativeTime,
+  isOwnContent,
+  toUserSlug,
 } from "@/lib/lemmy/normalizers";
-import type { PostDetailData } from "@/lib/lemmy/types";
+import type { FeedPost, PostDetailData } from "@/lib/lemmy/types";
+import { useAuthStore } from "@/stores/auth";
 
 export function PostThreadView({ data }: { data: PostDetailData }) {
   const router = useRouter();
-  const { post, community, comments } = data;
+  const user = useAuthStore((s) => s.user);
+  const { community, comments } = data;
+  const [post, setPost] = useState<FeedPost>(data.post);
+  const [deleted, setDeleted] = useState(false);
   const [copied, setCopied] = useState(false);
   const [mobileAboutOpen, setMobileAboutOpen] = useState(false);
+
+  const isOwnPost = isOwnContent({
+    user,
+    author: post.author,
+    sourceHost: post.sourceHost,
+  });
 
   const handleShare = async () => {
     const fullUrl =
@@ -46,6 +59,35 @@ export function PostThreadView({ data }: { data: PostDetailData }) {
     }
   };
 
+  if (deleted) {
+    return (
+      <div className="bg-[var(--bg-surface)] lg:rounded-xl border-b lg:border border-[var(--border-subtle)] p-8 text-center space-y-3">
+        <h1 className="text-lg font-bold text-[var(--text-primary)]">
+          Post deleted
+        </h1>
+        <p className="text-sm text-[var(--text-secondary)]">
+          This post has been removed.
+        </p>
+        <div className="flex items-center justify-center gap-2">
+          <Link
+            href={`/c/${community.slug}`}
+            prefetch={false}
+            className="px-4 py-2 rounded-full bg-[var(--bg-subtle)] hover:bg-[var(--bg-hover)] text-xs font-semibold text-[var(--text-primary)]"
+          >
+            Back to {community.handle}
+          </Link>
+          <Link
+            href="/profile"
+            prefetch={false}
+            className="px-4 py-2 rounded-full bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-xs font-semibold"
+          >
+            Go to Profile
+          </Link>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div>
       {/* Main Post Card */}
@@ -60,29 +102,42 @@ export function PostThreadView({ data }: { data: PostDetailData }) {
             >
               <ArrowLeft className="h-4 w-4" />
             </button>
-            <Link
-              href={`/c/${community.slug}`}
-              prefetch={false}
-              className="flex items-center gap-2 min-w-0 group"
-            >
-              <CommunityAvatar
-                name={community.name}
-                icon={community.icon}
-                size="sm"
-              />
+            <div className="flex items-center gap-2 min-w-0">
+              <Link
+                href={`/c/${community.slug}`}
+                prefetch={false}
+                className="shrink-0"
+              >
+                <CommunityAvatar
+                  name={community.name}
+                  icon={community.icon}
+                  size="sm"
+                />
+              </Link>
               <div className="min-w-0">
-                <div className="text-xs font-bold text-[var(--text-primary)] group-hover:underline truncate">
+                <Link
+                  href={`/c/${community.slug}`}
+                  prefetch={false}
+                  className="block text-xs font-bold text-[var(--text-primary)] hover:underline truncate"
+                >
                   {community.handle}
-                </div>
+                </Link>
                 <div
                   className="text-[11px] text-[var(--text-secondary)] truncate"
                   suppressHydrationWarning
                 >
-                  Posted by {post.author.handle} ·{" "}
-                  {formatRelativeTime(post.publishedAt)}
+                  Posted by{" "}
+                  <Link
+                    href={`/u/${toUserSlug(post.author)}`}
+                    prefetch={false}
+                    className="hover:underline font-medium text-[var(--text-primary)]"
+                  >
+                    {post.author.handle}
+                  </Link>{" "}
+                  · {formatRelativeTime(post.publishedAt)}
                 </div>
               </div>
-            </Link>
+            </div>
           </div>
 
           <button
@@ -156,6 +211,14 @@ export function PostThreadView({ data }: { data: PostDetailData }) {
               </>
             )}
           </button>
+
+          {isOwnPost && (
+            <PostActionsControl
+              post={post}
+              onPostUpdated={(updated) => setPost(updated)}
+              onPostDeleted={() => setDeleted(true)}
+            />
+          )}
         </div>
       </article>
 
