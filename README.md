@@ -43,7 +43,7 @@ Decentralized networks often overwhelm newcomers with `!community@instance.tld` 
 - **Clean Presentation** — Formats communities as `c/Community` and authors as clean usernames without `@domain` or `u/` clutter, keeping federation details neatly tucked inside community info panels.
 - **Fresh Citrus Theme** — High-contrast light and dark modes styled with a crisp lime-citrus palette instead of recycled orange clones.
 - **Optional Synced Accounts** — Sign up or sign in to sync subscribed communities and preferences across devices.
-
+- Transparency Note: This was made using a coding agent, though all the design decisions made are purely mine.
 ---
 
 ## Features
