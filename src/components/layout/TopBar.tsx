@@ -21,6 +21,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { findTopicBySlug } from "@/config/topics";
+import { WEBSITE_VISITS_COUNT } from "@/config/links";
 import { useHydrated } from "@/hooks/useHydrated";
 import type {
   PublicUserProfile,
@@ -213,6 +214,13 @@ export function TopBar({ customTitle }: { customTitle?: string }) {
                 citrusfeed
               </span>
             </Link>
+
+            <span className="hidden lg:inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[var(--bg-subtle)] border border-[var(--border-subtle)] text-[11px] font-medium text-[var(--text-secondary)] whitespace-nowrap shrink-0">
+              <span>website visits:</span>
+              <strong className="font-bold text-[var(--text-primary)] tabular-nums">
+                {WEBSITE_VISITS_COUNT}
+              </strong>
+            </span>
 
             {/* Mobile feed selector / title */}
             <button

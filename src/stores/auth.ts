@@ -6,6 +6,7 @@ import type {
   PublicUserProfile,
   SubscribedCommunitySummary,
 } from "@/lib/lemmy/auth-api";
+import { useVoteStore } from "./votes";
 
 interface AuthState {
   user: PublicUserProfile | null;
@@ -55,8 +56,13 @@ export const useAuthStore = create<AuthState>()(
       openOnboarding: () => set({ onboardingOpen: true }),
       closeOnboarding: () => set({ onboardingOpen: false }),
 
-      setSessionData: (user, subscribedCommunities) =>
-        set({ user, subscribedCommunities, initialized: true }),
+      setSessionData: (user, subscribedCommunities) => {
+        const prevHandle = get().user?.fullHandle;
+        if ((user?.fullHandle ?? null) !== (prevHandle ?? null)) {
+          useVoteStore.getState().clearVotes();
+        }
+        set({ user, subscribedCommunities, initialized: true });
+      },
 
       setInitialized: (initialized) => set({ initialized }),
 
@@ -88,6 +94,7 @@ export const useAuthStore = create<AuthState>()(
         try {
           await fetch("/api/lemmy/auth/logout", { method: "POST" });
         } finally {
+          useVoteStore.getState().clearVotes();
           set({ user: null, subscribedCommunities: [] });
         }
       },

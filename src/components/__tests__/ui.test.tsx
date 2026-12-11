@@ -21,6 +21,7 @@ import { SubscribeButton } from "@/components/community/SubscribeButton";
 import { HomeFeedClient } from "@/components/feed/HomeFeedClient";
 import { PostCard } from "@/components/feed/PostCard";
 import { PostFeed } from "@/components/feed/PostFeed";
+import { LeftSidebar } from "@/components/layout/LeftSidebar";
 import { TopBar } from "@/components/layout/TopBar";
 import {
   shouldTrackApiFetch,
@@ -31,6 +32,7 @@ import { ProfileView } from "@/components/profile/ProfileView";
 import type { CommentNode, FeedPost, UserProfileData } from "@/lib/lemmy/types";
 import { useAuthStore } from "@/stores/auth";
 import { usePreferencesStore } from "@/stores/preferences";
+import { useVoteStore } from "@/stores/votes";
 
 const mockRouterPush = vi.fn();
 
@@ -1399,5 +1401,146 @@ describe("CreatePostView & ProfileView", () => {
     // Switch to Comments tab
     fireEvent.click(screen.getByRole("button", { name: /Comments \(1\)/i }));
     expect(screen.getByText("Comment on my post")).toBeInTheDocument();
+  });
+
+  it("displays website visits count in TopBar and LeftSidebar Resources", () => {
+    useAuthStore.setState({ initialized: true, user: null });
+    const qc = new QueryClient();
+    render(
+      <QueryClientProvider client={qc}>
+        <TopBar />
+        <LeftSidebar />
+      </QueryClientProvider>
+    );
+
+    expect(screen.getByText("website visits:")).toBeInTheDocument();
+    expect(screen.getByText("website visits")).toBeInTheDocument();
+    expect(screen.getAllByText("1.2k").length).toBeGreaterThanOrEqual(2);
+  });
+
+  it("persists comment upvote state and score across back navigation and remounts", async () => {
+    useVoteStore.getState().clearVotes();
+    useAuthStore.setState({
+      initialized: true,
+      user: {
+        id: 5,
+        username: "tester",
+        handle: "tester",
+        displayName: "Tester",
+        instanceHost: "lemmy.world",
+        fullHandle: "tester@lemmy.world",
+      },
+    });
+
+    const staleInitialComments: CommentNode[] = [
+      {
+        id: 501,
+        postId: 202,
+        apId: "https://lemmy.world/comment/501",
+        sourceHost: "lemmy.world",
+        content: "Great point!",
+        publishedAt: "2026-01-01T12:00:00Z",
+        score: 10,
+        myVote: 0,
+        childCount: 0,
+        depth: 0,
+        removed: false,
+        deleted: false,
+        distinguished: false,
+        author: { id: 9, handle: "other", displayName: "Other" },
+        children: [],
+      },
+    ];
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url === "/api/lemmy/vote") {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ score: 11, myVote: 1 }),
+        } as Response;
+      }
+      if (url.startsWith("/api/lemmy/post?id=202")) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            post: { id: 202 },
+            community: { id: 1 },
+            comments: [
+              {
+                ...staleInitialComments[0],
+                score: 11,
+                myVote: 1,
+              },
+            ],
+          }),
+        } as Response;
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const qc = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+
+    const { unmount } = render(
+      <QueryClientProvider client={qc}>
+        <CommentSection
+          postId={202}
+          postAuthorId={99}
+          sourceHost="lemmy.world"
+          initialComments={staleInitialComments}
+          commentsCount={1}
+          initialHasSession={true}
+        />
+      </QueryClientProvider>
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Upvote" }));
+
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    expect(screen.getByText("11")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Upvote" })).toHaveAttribute(
+      "aria-pressed",
+      "true"
+    );
+
+    // Simulate navigating back and reopening the same thread with stale RSC props
+    unmount();
+
+    render(
+      <QueryClientProvider client={qc}>
+        <CommentSection
+          postId={202}
+          postAuthorId={99}
+          sourceHost="lemmy.world"
+          initialComments={staleInitialComments}
+          commentsCount={1}
+          initialHasSession={true}
+        />
+      </QueryClientProvider>
+    );
+
+    expect(screen.getByText("11")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Upvote" })).toHaveAttribute(
+      "aria-pressed",
+      "true"
+    );
+
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    expect(screen.getByText("11")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Upvote" })).toHaveAttribute(
+      "aria-pressed",
+      "true"
+    );
   });
 });

@@ -10,6 +10,7 @@ import type {
 } from "@/lib/lemmy/types";
 import { cn } from "@/lib/utils";
 import { useAuthStore } from "@/stores/auth";
+import { useVoteStore } from "@/stores/votes";
 import { CommentComposer } from "./CommentComposer";
 import { CommentItem } from "./CommentItem";
 
@@ -73,6 +74,7 @@ export function CommentSection({
   postAuthorId,
   initialComments,
   commentsCount,
+  initialHasSession,
 }: {
   postId: number;
   postApId?: string;
@@ -81,22 +83,33 @@ export function CommentSection({
   postAuthorId: number;
   initialComments: CommentNode[];
   commentsCount: number;
+  initialHasSession?: boolean;
 }) {
   const queryClient = useQueryClient();
-  const { user, openLogin } = useAuthStore();
+  const { user, initialized, openLogin } = useAuthStore();
+  const reconcileFetchedComments = useVoteStore(
+    (s) => s.reconcileFetchedComments
+  );
   const [sort, setSort] = useState<CommentSort>("Top");
   const [extraCount, setExtraCount] = useState(0);
 
-  const queryKey = ["post-comments", postId, sort];
+  const queryKey = ["post-comments", postId, sort, user?.fullHandle ?? "anon"];
+  const canUseInitialComments =
+    sort === "Top" &&
+    (initialHasSession === undefined ||
+      !initialized ||
+      Boolean(user) === initialHasSession);
 
   const { data: comments, isFetching } = useQuery<CommentNode[]>({
     queryKey,
     staleTime: 60 * 1000,
-    initialData: sort === "Top" ? initialComments : undefined,
+    initialData: canUseInitialComments ? initialComments : undefined,
     queryFn: async () => {
+      const fetchStartedAt = Date.now();
       const res = await fetch(`/api/lemmy/post?id=${postId}&sort=${sort}`);
       if (!res.ok) throw new Error("Failed to sort comments");
       const json = (await res.json()) as PostDetailData;
+      reconcileFetchedComments(json.comments, fetchStartedAt);
       return json.comments;
     },
   });

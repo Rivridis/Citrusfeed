@@ -14,7 +14,8 @@ import {
   registerOnInstance,
   uploadImageToInstance,
 } from "@/lib/lemmy/auth-api";
-import { getFeedPosts, getUserProfile } from "@/lib/lemmy/client";
+import { getFeedPosts, getPostDetail, getUserProfile } from "@/lib/lemmy/client";
+import { updateCommentVoteInTree } from "@/lib/lemmy/query-cache";
 import {
   parseLemmyResponseBody,
   pickPrioritizedLoginFailure,
@@ -604,6 +605,116 @@ describe("Signup rotation and login parsing", () => {
     });
     expect(profile.person.fullHandle).toBe("alex@sh.itjust.works");
     expect(profile.posts.map((p) => p.id)).toEqual([55]);
+
+    vi.unstubAllGlobals();
+  });
+
+  it("does not serve stale cached comment votes in getPostDetail and resolves cross-instance posts via home host", async () => {
+    const basePostRes = () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        post_view: {
+          post: {
+            id: 900,
+            name: "Cross-instance post",
+            published: "2026-01-01T00:00:00Z",
+            removed: false,
+            locked: false,
+            deleted: false,
+            nsfw: false,
+            ap_id: "https://lemmy.world/post/700",
+          },
+          creator: { id: 1, name: "author", actor_id: "https://lemmy.world/u/author" },
+          community: {
+            id: 2,
+            name: "tech",
+            title: "Tech",
+            nsfw: false,
+            actor_id: "https://lemmy.world/c/tech",
+          },
+          counts: { post_id: 900, comments: 1, score: 10, upvotes: 10, downvotes: 0, published: "2026-01-01T00:00:00Z" },
+        },
+        community_view: {
+          community: {
+            id: 2,
+            name: "tech",
+            title: "Tech",
+            nsfw: false,
+            actor_id: "https://lemmy.world/c/tech",
+          },
+          counts: { community_id: 2, subscribers: 100, posts: 10, comments: 20 },
+        },
+      }),
+    });
+
+    const commentsRes = (score: number, myVote: number) => ({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        comments: [
+          {
+            comment: {
+              id: 300,
+              creator_id: 2,
+              post_id: 900,
+              content: "Hello",
+              removed: false,
+              deleted: false,
+              published: "2026-01-01T00:01:00Z",
+              ap_id: "https://lemmy.world/comment/300",
+              path: "0.300",
+            },
+            creator: { id: 2, name: "commenter", actor_id: "https://lemmy.world/u/commenter" },
+            my_vote: myVote,
+            counts: { comment_id: 300, score, upvotes: score, downvotes: 0, published: "2026-01-01T00:01:00Z", child_count: 0 },
+          },
+        ],
+      }),
+    });
+
+    const fetchMock = vi
+      .fn()
+      // 1st getPostDetail (id=700 fails on sh.itjust.works, resolves via gateway ap_id -> local 900)
+      .mockResolvedValueOnce({ ok: false, status: 404 })
+      .mockResolvedValueOnce({ ok: false, status: 404 })
+      .mockResolvedValueOnce(basePostRes())
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => ({ post: { post: { id: 900 } } }),
+      })
+      .mockResolvedValueOnce(basePostRes())
+      .mockResolvedValueOnce(commentsRes(5, 0))
+      // 2nd getPostDetail (id=900 directly on sh.itjust.works must NOT use stale cache)
+      .mockResolvedValueOnce(basePostRes())
+      .mockResolvedValueOnce(commentsRes(6, 1));
+
+    vi.stubGlobal("fetch", fetchMock);
+
+    const first = await getPostDetail({
+      postId: 700,
+      auth: { jwt: "jwt-home", instanceHost: "sh.itjust.works" },
+    });
+    expect(first.post.id).toBe(900);
+    expect(first.comments[0]?.score).toBe(5);
+    expect(first.comments[0]?.myVote).toBe(0);
+
+    const second = await getPostDetail({
+      postId: 900,
+      auth: { jwt: "jwt-home", instanceHost: "sh.itjust.works" },
+    });
+    expect(second.comments[0]?.score).toBe(6);
+    expect(second.comments[0]?.myVote).toBe(1);
+
+    const updatedTree = updateCommentVoteInTree(
+      first.comments,
+      { id: 300 },
+      6,
+      1
+    );
+    expect(updatedTree[0]?.score).toBe(6);
+    expect(updatedTree[0]?.myVote).toBe(1);
 
     vi.unstubAllGlobals();
   });

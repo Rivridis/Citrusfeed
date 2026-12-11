@@ -50,8 +50,10 @@ export default async function PostDetailPage({
   }
 
   let data: Awaited<ReturnType<typeof getPostDetail>> | null = null;
+  let hasSession = false;
   try {
     const session = await getSession();
+    hasSession = Boolean(session);
     data = await getPostDetail({
       postId,
       auth: session
@@ -88,7 +90,7 @@ export default async function PostDetailPage({
         <CommunityInfoPanel community={data.community} showVisitButton />
       }
     >
-      <PostThreadView data={data} />
+      <PostThreadView data={data} initialHasSession={hasSession} />
     </AppShell>
   );
 }

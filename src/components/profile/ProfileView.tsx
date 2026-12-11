@@ -194,7 +194,7 @@ export function ProfileView({
                   {person.displayName}
                 </h1>
                 <p className="text-xs text-[var(--text-secondary)] truncate">
-                  u/{person.handle} · {person.instanceHost}
+                  {person.instanceHost}
                 </p>
               </div>
             </div>

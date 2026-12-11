@@ -1,10 +1,13 @@
 "use client";
 
+import { QueryClientContext } from "@tanstack/react-query";
 import { ArrowBigDown, ArrowBigUp } from "lucide-react";
-import { useState } from "react";
+import { useContext, useState } from "react";
 import { formatCompactNumber } from "@/lib/lemmy/normalizers";
+import { syncVoteInQueryCaches } from "@/lib/lemmy/query-cache";
 import { cn } from "@/lib/utils";
 import { useAuthStore } from "@/stores/auth";
+import { useVoteStore } from "@/stores/votes";
 
 export function VoteControl({
   kind,
@@ -23,22 +26,27 @@ export function VoteControl({
   sourceHost?: string;
   variant?: "pill" | "compact";
 }) {
+  const queryClient = useContext(QueryClientContext);
   const { user, openLogin } = useAuthStore();
-  const propKey = `${id}:${initialScore}:${initialVote}`;
-  const [override, setOverride] = useState<{
-    key: string;
+  const recordedVote = useVoteStore(
+    (s) =>
+      s.votes[`${kind}:${id}`] ??
+      (apId ? s.votes[`${kind}:ap:${apId}`] : undefined)
+  );
+  const recordVote = useVoteStore((s) => s.recordVote);
+
+  const [optimisticVote, setOptimisticVote] = useState<{
     score: number;
     myVote: -1 | 0 | 1;
   } | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
 
+  const activeRecorded = user ? recordedVote : undefined;
   const score =
-    override && override.key === propKey ? override.score : initialScore;
+    optimisticVote?.score ?? activeRecorded?.score ?? initialScore;
   const myVote: -1 | 0 | 1 = user
-    ? override && override.key === propKey
-      ? override.myVote
-      : initialVote
+    ? optimisticVote?.myVote ?? activeRecorded?.myVote ?? initialVote
     : 0;
 
   const submitVote = async (
@@ -60,7 +68,7 @@ export function VoteControl({
     const nextScore = prevScore + (nextVote - prevVote);
 
     setErrorMsg(null);
-    setOverride({ key: propKey, score: nextScore, myVote: nextVote });
+    setOptimisticVote({ score: nextScore, myVote: nextVote });
     setPending(true);
 
     try {
@@ -83,16 +91,31 @@ export function VoteControl({
       if (!res.ok) {
         throw new Error(json.error || "Could not save vote");
       }
-      setOverride({
-        key: propKey,
-        score: typeof json.score === "number" ? json.score : nextScore,
-        myVote:
-          json.myVote === 1 || json.myVote === -1 || json.myVote === 0
-            ? json.myVote
-            : nextVote,
+      const finalScore = typeof json.score === "number" ? json.score : nextScore;
+      const finalVote =
+        json.myVote === 1 || json.myVote === -1 || json.myVote === 0
+          ? json.myVote
+          : nextVote;
+
+      recordVote({
+        kind,
+        id,
+        apId,
+        score: finalScore,
+        myVote: finalVote,
       });
+      if (queryClient) {
+        syncVoteInQueryCaches(queryClient, {
+          kind,
+          id,
+          apId,
+          score: finalScore,
+          myVote: finalVote,
+        });
+      }
+      setOptimisticVote(null);
     } catch (err) {
-      setOverride({ key: propKey, score: prevScore, myVote: prevVote });
+      setOptimisticVote(null);
       const msg = err instanceof Error ? err.message : "Vote failed";
       setErrorMsg(msg);
       window.setTimeout(() => setErrorMsg(null), 3500);

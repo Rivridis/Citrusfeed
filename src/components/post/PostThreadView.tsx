@@ -26,7 +26,13 @@ import {
 import type { FeedPost, PostDetailData } from "@/lib/lemmy/types";
 import { useAuthStore } from "@/stores/auth";
 
-export function PostThreadView({ data }: { data: PostDetailData }) {
+export function PostThreadView({
+  data,
+  initialHasSession = false,
+}: {
+  data: PostDetailData;
+  initialHasSession?: boolean;
+}) {
   const router = useRouter();
   const user = useAuthStore((s) => s.user);
   const { community, comments } = data;
@@ -230,6 +236,7 @@ export function PostThreadView({ data }: { data: PostDetailData }) {
         postAuthorId={post.author.id}
         initialComments={comments}
         commentsCount={post.commentsCount}
+        initialHasSession={initialHasSession}
       />
     </div>
   );

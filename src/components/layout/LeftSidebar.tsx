@@ -11,6 +11,7 @@ import {
   Home,
   Info,
   Plus,
+  Users,
   X,
 } from "lucide-react";
 import Link from "next/link";
@@ -19,7 +20,11 @@ import { useEffect, useState } from "react";
 import { DiscordIcon, GitHubIcon } from "@/components/common/BrandIcons";
 import { CommunityAvatar } from "@/components/common/CommunityAvatar";
 import { TopicIcon } from "@/components/common/TopicIcon";
-import { DISCORD_URL, GITHUB_URL } from "@/config/links";
+import {
+  DISCORD_URL,
+  GITHUB_URL,
+  WEBSITE_VISITS_COUNT,
+} from "@/config/links";
 import { TOPIC_CATEGORIES } from "@/config/topics";
 import { useHydrated } from "@/hooks/useHydrated";
 import { cn } from "@/lib/utils";
@@ -330,6 +335,16 @@ function SidebarNavContent({ onNavigate }: { onNavigate?: () => void }) {
               </span>
               <ExternalLink className="h-3 w-3 shrink-0 text-[var(--text-muted)]" />
             </a>
+
+            <div className="lg:hidden flex items-center justify-between gap-2 px-3 py-2 rounded-lg text-xs text-[var(--text-secondary)]">
+              <span className="flex items-center gap-3 min-w-0">
+                <Users className="h-4 w-4 shrink-0 text-[var(--accent)]" />
+                <span>website visits</span>
+              </span>
+              <strong className="font-bold text-[var(--text-primary)] tabular-nums">
+                {WEBSITE_VISITS_COUNT}
+              </strong>
+            </div>
           </div>
         )}
       </div>

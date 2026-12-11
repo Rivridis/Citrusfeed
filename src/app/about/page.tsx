@@ -10,6 +10,7 @@ import {
   Server,
   ShieldCheck,
   Sparkles,
+  Users,
   Zap,
 } from "lucide-react";
 import Link from "next/link";
@@ -19,6 +20,7 @@ import {
   DEFAULT_DONATE_URL,
   DISCORD_URL,
   GITHUB_URL,
+  WEBSITE_VISITS_COUNT,
 } from "@/config/links";
 
 export const metadata: Metadata = {
@@ -78,9 +80,18 @@ export default function AboutPage() {
     <AppShell mobileTitle="Resources">
       <div className="px-3.5 py-4 lg:p-0 space-y-4">
         <section className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 space-y-3">
-          <div className="flex items-center gap-2 text-[var(--accent)] font-bold text-sm">
-            <Info className="h-4 w-4" />
-            <span>About Citrusfeed</span>
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            <div className="flex items-center gap-2 text-[var(--accent)] font-bold text-sm">
+              <Info className="h-4 w-4" />
+              <span>About Citrusfeed</span>
+            </div>
+            <span className="lg:hidden inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[var(--bg-subtle)] border border-[var(--border-subtle)] text-[11px] font-medium text-[var(--text-secondary)]">
+              <Users className="h-3 w-3 text-[var(--accent)]" />
+              <span>website visits:</span>
+              <strong className="font-bold text-[var(--text-primary)] tabular-nums">
+                {WEBSITE_VISITS_COUNT}
+              </strong>
+            </span>
           </div>
           <h1 className="text-xl font-extrabold text-[var(--text-primary)]">
             Clean, topic-first community discussions

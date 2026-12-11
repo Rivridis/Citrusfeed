@@ -67,9 +67,11 @@ async function fetchLemmy<T>(
 
   const cacheKey = url.toString();
   const now = Date.now();
-  const cached = responseCache.get(cacheKey);
-  if (cached && cached.expiresAt > now) {
-    return cached.promise as Promise<T>;
+  if (revalidateSeconds > 0) {
+    const cached = responseCache.get(cacheKey);
+    if (cached && cached.expiresAt > now) {
+      return cached.promise as Promise<T>;
+    }
   }
 
   const promise = (async () => {
@@ -84,7 +86,9 @@ async function fetchLemmy<T>(
           "User-Agent": "Citrusfeed/1.0 (Read-Only Web Client)",
         },
         signal: controller.signal,
-        next: { revalidate: revalidateSeconds },
+        ...(revalidateSeconds > 0
+          ? { next: { revalidate: revalidateSeconds } }
+          : { cache: "no-store" as const }),
       });
 
       if (!res.ok) {
@@ -100,14 +104,16 @@ async function fetchLemmy<T>(
     }
   })();
 
-  if (responseCache.size > 120) {
-    const oldestKey = responseCache.keys().next().value;
-    if (oldestKey) responseCache.delete(oldestKey);
+  if (revalidateSeconds > 0) {
+    if (responseCache.size > 120) {
+      const oldestKey = responseCache.keys().next().value;
+      if (oldestKey) responseCache.delete(oldestKey);
+    }
+    responseCache.set(cacheKey, {
+      expiresAt: now + revalidateSeconds * 1000,
+      promise,
+    });
   }
-  responseCache.set(cacheKey, {
-    expiresAt: now + revalidateSeconds * 1000,
-    promise,
-  });
 
   return promise;
 }
@@ -362,45 +368,71 @@ export async function getPostDetail(options: {
   const { postId, commentSort = "Top", auth } = options;
   const gatewayHost = extractHost(getGatewayUrl());
 
+  const fetchAuthenticatedPostDetail = async (
+    targetPostId: number,
+    userAuth: { jwt: string; instanceHost: string }
+  ): Promise<PostDetailData> => {
+    const [postRes, commentRes] = await Promise.all([
+      fetchWithAuthOrGateway<RawPostResponse>(
+        "post",
+        { id: targetPostId },
+        userAuth,
+        0,
+        10_000
+      ),
+      fetchWithAuthOrGateway<RawCommentListResponse>(
+        "comment/list",
+        {
+          post_id: targetPostId,
+          sort: commentSort,
+          max_depth: 10,
+          limit: 300,
+        },
+        userAuth,
+        0,
+        10_000
+      ),
+    ]);
+
+    return {
+      post: normalizePost(postRes.post_view, userAuth.instanceHost),
+      community: normalizeCommunity(postRes.community_view),
+      comments: buildCommentTree(
+        commentRes.comments ?? [],
+        userAuth.instanceHost
+      ),
+    };
+  };
+
   if (auth) {
     try {
-      const [postRes, commentRes] = await Promise.all([
-        fetchWithAuthOrGateway<RawPostResponse>(
+      return await fetchAuthenticatedPostDetail(postId, auth);
+    } catch {
+      // Cross-instance post links might reference a gateway post ID; resolve via ap_id on home host first
+      try {
+        const gatewayPost = await fetchLemmy<RawPostResponse>(
           "post",
           { id: postId },
-          auth,
-          15,
-          10_000
-        ),
-        fetchWithAuthOrGateway<RawCommentListResponse>(
-          "comment/list",
-          {
-            post_id: postId,
-            sort: commentSort,
-            max_depth: 10,
-            limit: 300,
-          },
-          auth,
-          15,
-          10_000
-        ),
-      ]);
-
-      return {
-        post: normalizePost(postRes.post_view, auth.instanceHost),
-        community: normalizeCommunity(postRes.community_view),
-        comments: buildCommentTree(
-          commentRes.comments ?? [],
-          auth.instanceHost
-        ),
-      };
-    } catch {
-      // Cross-instance post links might reference a gateway post ID; fall back cleanly
+          0
+        );
+        const apId = gatewayPost.post_view?.post?.ap_id;
+        if (apId) {
+          const resolved = await fetchWithAuthOrGateway<{
+            post?: { post?: { id: number } };
+          }>("resolve_object", { q: apId }, auth, 0, 8_000);
+          const localPostId = resolved.post?.post?.id;
+          if (typeof localPostId === "number" && localPostId > 0) {
+            return await fetchAuthenticatedPostDetail(localPostId, auth);
+          }
+        }
+      } catch {
+        // Fall back to unauthenticated gateway below if home host cannot resolve post
+      }
     }
   }
 
   const [postRes, commentRes] = await Promise.all([
-    fetchLemmy<RawPostResponse>("post", { id: postId }, 20),
+    fetchLemmy<RawPostResponse>("post", { id: postId }, 0),
     fetchLemmy<RawCommentListResponse>(
       "comment/list",
       {
@@ -409,7 +441,7 @@ export async function getPostDetail(options: {
         max_depth: 10,
         limit: 300,
       },
-      20
+      0
     ),
   ]);
 
@@ -980,7 +1012,7 @@ export async function getUserProfile(options: {
         "user",
         { username: candidate, sort: lemmySort, page, limit },
         auth,
-        15,
+        0,
         10_000
       );
     } catch {
