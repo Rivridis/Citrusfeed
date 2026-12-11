@@ -1,28 +1,13 @@
 import { NextRequest, NextResponse } from "next/server";
 import {
-  isAllowedInstanceHost,
-  parseLoginIdentifier,
-  SIGNUP_INSTANCES,
-} from "@/config/instances";
-import {
   encryptPendingSelection,
   setSessionCookie,
 } from "@/lib/auth/session";
 import { loginToInstance } from "@/lib/lemmy/auth-api";
-
-const PRIORITY_ERROR_CODES = new Set([
-  "missing_totp_token",
-  "incorrect_totp_token",
-  "email_not_verified",
-  "registration_application_is_pending",
-  "registration_denied",
-]);
-
-function normalizeCustomHost(raw?: string): string | undefined {
-  const trimmed = raw?.trim().toLowerCase() ?? "";
-  if (!trimmed || trimmed === "auto") return undefined;
-  return trimmed.replace(/^https?:\/\//, "").replace(/\/.*$/, "");
-}
+import {
+  pickPrioritizedLoginFailure,
+  resolveLoginTargets,
+} from "@/lib/lemmy/auth-shared";
 
 export async function POST(request: NextRequest) {
   try {
@@ -42,34 +27,15 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const customHost = normalizeCustomHost(body.instanceHost);
-    if (customHost && !isAllowedInstanceHost(customHost)) {
-      return NextResponse.json(
-        { error: "Please enter a valid server domain (e.g. lemmy.world)." },
-        { status: 400 }
-      );
+    const resolved = resolveLoginTargets({
+      rawIdentifier,
+      customHost: body.instanceHost,
+    });
+    if (!resolved.ok) {
+      return NextResponse.json({ error: resolved.error }, { status: 400 });
     }
 
-    if (!customHost && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(rawIdentifier)) {
-      return NextResponse.json(
-        {
-          error:
-            "Please enter your email address (or specify a custom server).",
-        },
-        { status: 400 }
-      );
-    }
-
-    let loginIdentifier = rawIdentifier;
-    let candidateHosts: string[];
-
-    if (customHost) {
-      const parsed = parseLoginIdentifier(rawIdentifier, customHost);
-      loginIdentifier = parsed.usernameOrEmail;
-      candidateHosts = [parsed.instanceHost];
-    } else {
-      candidateHosts = SIGNUP_INSTANCES.map((i) => i.host);
-    }
+    const { loginIdentifier, candidateHosts } = resolved;
 
     // Check all candidate servers in parallel so we handle multi-host collisions cleanly
     const results = await Promise.all(
@@ -83,12 +49,18 @@ export async function POST(request: NextRequest) {
           });
           return { ok: true as const, host, res };
         } catch (error) {
-          const err = error as Error & { code?: string };
+          const err = error as Error & {
+            code?: string;
+            status?: number;
+            retryAfterSeconds?: number;
+          };
           return {
             ok: false as const,
             host,
             message: err.message || "Sign in failed.",
             code: err.code,
+            status: err.status,
+            retryAfterSeconds: err.retryAfterSeconds,
           };
         }
       })
@@ -130,26 +102,38 @@ export async function POST(request: NextRequest) {
     }
 
     const failures = results.filter((r) => !r.ok);
-    const prioritized =
-      failures.find((f) => f.code && PRIORITY_ERROR_CODES.has(f.code)) ??
-      failures[0];
+    const prioritized = pickPrioritizedLoginFailure(failures);
+    const isRateLimited =
+      prioritized?.code === "rate_limit_error" || prioritized?.status === 429;
 
     return NextResponse.json(
       {
         error: prioritized?.message || "Sign in failed.",
         code: prioritized?.code,
         detectedHost: prioritized?.host,
+        ...(prioritized?.retryAfterSeconds
+          ? { retryAfterSeconds: prioritized.retryAfterSeconds }
+          : {}),
       },
-      { status: 401 }
+      { status: isRateLimited ? 429 : 401 }
     );
   } catch (error) {
-    const err = error as Error & { code?: string };
+    const err = error as Error & {
+      code?: string;
+      status?: number;
+      retryAfterSeconds?: number;
+    };
+    const isRateLimited =
+      err.code === "rate_limit_error" || err.status === 429;
     return NextResponse.json(
       {
         error: err.message || "Sign in failed.",
         code: err.code,
+        ...(err.retryAfterSeconds
+          ? { retryAfterSeconds: err.retryAfterSeconds }
+          : {}),
       },
-      { status: 401 }
+      { status: isRateLimited ? 429 : 401 }
     );
   }
 }

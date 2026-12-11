@@ -10,6 +10,11 @@ import {
   registerOnInstance,
 } from "@/lib/lemmy/auth-api";
 import {
+  parseLemmyResponseBody,
+  pickPrioritizedLoginFailure,
+  resolveLoginTargets,
+} from "@/lib/lemmy/auth-shared";
+import {
   decryptPendingSelection,
   decryptSession,
   encryptPendingSelection,
@@ -231,5 +236,95 @@ describe("Signup rotation and login parsing", () => {
     expect(config.host).toBe("sh.itjust.works");
     expect(config.captcha?.uuid).toBe("cap-123");
     vi.unstubAllGlobals();
+  });
+
+  it("resolves login targets without unnecessary multi-host fanout for explicit handles", () => {
+    expect(resolveLoginTargets({ rawIdentifier: "alice@gmail.com" })).toEqual({
+      ok: true,
+      loginIdentifier: "alice@gmail.com",
+      candidateHosts: ["lemmy.world", "sh.itjust.works"],
+    });
+
+    expect(
+      resolveLoginTargets({ rawIdentifier: "alice@company.com" })
+    ).toEqual({
+      ok: true,
+      loginIdentifier: "alice@company.com",
+      candidateHosts: ["lemmy.world", "sh.itjust.works"],
+    });
+
+    expect(
+      resolveLoginTargets({ rawIdentifier: "alice@lemmy.world" })
+    ).toEqual({
+      ok: true,
+      loginIdentifier: "alice",
+      candidateHosts: ["lemmy.world"],
+    });
+
+    expect(
+      resolveLoginTargets({ rawIdentifier: "@alice@programming.dev" })
+    ).toEqual({
+      ok: true,
+      loginIdentifier: "alice",
+      candidateHosts: ["programming.dev"],
+    });
+
+    expect(
+      resolveLoginTargets({
+        rawIdentifier: "alice@gmail.com",
+        customHost: "https://lemmy.ml/",
+      })
+    ).toEqual({
+      ok: true,
+      loginIdentifier: "alice@gmail.com",
+      candidateHosts: ["lemmy.ml"],
+    });
+
+    expect(
+      resolveLoginTargets({
+        rawIdentifier: "alice@gmail.com",
+        customHost: "127.0.0.1",
+      })
+    ).toEqual({
+      ok: false,
+      error: "Please enter a valid server domain (e.g. lemmy.world).",
+    });
+  });
+
+  it("handles HTTP 429 HTML responses cleanly and prioritizes rate_limit_error over incorrect_login", async () => {
+    expect(
+      parseLemmyResponseBody("<!DOCTYPE html><html>429 Too Many Requests</html>", 429)
+    ).toEqual({ error: "rate_limit_error" });
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValueOnce({
+        ok: false,
+        status: 429,
+        headers: new Headers({ "retry-after": "45" }),
+        text: async () => "<!DOCTYPE html><html>Rate limited</html>",
+      })
+    );
+
+    await expect(
+      loginToInstance({
+        instanceHost: "lemmy.world",
+        usernameOrEmail: "alex@example.com",
+        password: "password1234",
+      })
+    ).rejects.toMatchObject({
+      code: "rate_limit_error",
+      status: 429,
+      retryAfterSeconds: 45,
+      message: "Too many sign-in attempts. Please wait 45 seconds and try again.",
+    });
+    vi.unstubAllGlobals();
+
+    const picked = pickPrioritizedLoginFailure([
+      { host: "sh.itjust.works", code: "incorrect_login", message: "Incorrect" },
+      { host: "lemmy.world", code: "rate_limit_error", status: 429, message: "Too many" },
+    ]);
+    expect(picked?.host).toBe("lemmy.world");
+    expect(picked?.code).toBe("rate_limit_error");
   });
 });

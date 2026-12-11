@@ -758,3 +758,233 @@ describe("AuthModal signup validation & rotation", () => {
     );
   });
 });
+
+describe("AuthModal direct browser login & rate-limit handling", () => {
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+  });
+
+  it("authenticates directly against Lemmy from the browser and exchanges JWT via /api/lemmy/auth/session", async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url === "https://lemmy.world/api/v3/user/login") {
+        return {
+          ok: true,
+          status: 200,
+          headers: new Headers(),
+          text: async () => JSON.stringify({ jwt: "direct-jwt-token" }),
+        } as Response;
+      }
+      if (url === "https://sh.itjust.works/api/v3/user/login") {
+        return {
+          ok: false,
+          status: 401,
+          headers: new Headers(),
+          text: async () => JSON.stringify({ error: "incorrect_login" }),
+        } as Response;
+      }
+      if (url === "/api/lemmy/auth/session") {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            user: {
+              id: 7,
+              username: "alex",
+              handle: "alex",
+              displayName: "Alex",
+              instanceHost: "lemmy.world",
+              fullHandle: "alex@lemmy.world",
+            },
+            subscribedCommunities: [
+              {
+                id: 1,
+                slug: "games",
+                handle: "c/games",
+                name: "games",
+                title: "Games",
+                nsfw: false,
+                lemmyName: "games@lemmy.world",
+              },
+            ],
+          }),
+        } as Response;
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    useAuthStore.setState({
+      user: null,
+      subscribedCommunities: [],
+      authModalOpen: true,
+      authModalTab: "login",
+      pendingSubscriptions: [],
+      pendingHandle: null,
+    });
+
+    const qc = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+
+    render(
+      <QueryClientProvider client={qc}>
+        <AuthModal />
+      </QueryClientProvider>
+    );
+
+    fireEvent.change(screen.getByPlaceholderText("you@example.com"), {
+      target: { value: "alex@gmail.com" },
+    });
+    fireEvent.change(screen.getByPlaceholderText("Password"), {
+      target: { value: "supersecretpassword" },
+    });
+
+    const loginButtons = screen.getAllByRole("button", { name: /^Log In$/i });
+    fireEvent.click(loginButtons[loginButtons.length - 1]);
+
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    const calledUrls = fetchMock.mock.calls.map(([u]) => String(u));
+    expect(calledUrls).toContain("https://lemmy.world/api/v3/user/login");
+    expect(calledUrls).toContain("https://sh.itjust.works/api/v3/user/login");
+    expect(calledUrls).toContain("/api/lemmy/auth/session");
+    expect(calledUrls).not.toContain("/api/lemmy/auth/login");
+    expect(useAuthStore.getState().user?.username).toBe("alex");
+  });
+
+  it("shows rate-limit countdown without falling back to /api/lemmy/auth/login on HTTP 429", async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url === "https://lemmy.world/api/v3/user/login") {
+        return {
+          ok: false,
+          status: 429,
+          headers: new Headers({ "retry-after": "15" }),
+          text: async () => JSON.stringify({ error: "rate_limit_error" }),
+        } as Response;
+      }
+      if (url === "https://sh.itjust.works/api/v3/user/login") {
+        return {
+          ok: false,
+          status: 401,
+          headers: new Headers(),
+          text: async () => JSON.stringify({ error: "incorrect_login" }),
+        } as Response;
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    useAuthStore.setState({
+      user: null,
+      authModalOpen: true,
+      authModalTab: "login",
+      pendingHandle: null,
+    });
+
+    const qc = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+
+    render(
+      <QueryClientProvider client={qc}>
+        <AuthModal />
+      </QueryClientProvider>
+    );
+
+    fireEvent.change(screen.getByPlaceholderText("you@example.com"), {
+      target: { value: "alex@gmail.com" },
+    });
+    fireEvent.change(screen.getByPlaceholderText("Password"), {
+      target: { value: "wrongpass" },
+    });
+    const loginButtons = screen.getAllByRole("button", { name: /^Log In$/i });
+    fireEvent.click(loginButtons[loginButtons.length - 1]);
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      /Please wait 15 seconds/i
+    );
+    expect(
+      screen.getByRole("button", { name: /Try again in 15s/i })
+    ).toBeDisabled();
+    const calledUrls = fetchMock.mock.calls.map(([u]) => String(u));
+    expect(calledUrls).not.toContain("/api/lemmy/auth/login");
+  });
+
+  it("falls back to /api/lemmy/auth/login only when direct browser fetch is blocked by CORS/network", async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url === "https://custom.lemmy.test/api/v3/user/login") {
+        throw new TypeError("Failed to fetch");
+      }
+      if (url === "/api/lemmy/auth/login") {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            user: {
+              id: 9,
+              username: "customuser",
+              handle: "customuser",
+              displayName: "Custom User",
+              instanceHost: "custom.lemmy.test",
+              fullHandle: "customuser@custom.lemmy.test",
+            },
+            subscribedCommunities: [
+              {
+                id: 2,
+                slug: "tech",
+                handle: "c/tech",
+                name: "tech",
+                title: "Tech",
+                nsfw: false,
+                lemmyName: "tech@custom.lemmy.test",
+              },
+            ],
+          }),
+        } as Response;
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    useAuthStore.setState({
+      user: null,
+      authModalOpen: true,
+      authModalTab: "login",
+      pendingHandle: null,
+    });
+
+    const qc = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+
+    render(
+      <QueryClientProvider client={qc}>
+        <AuthModal />
+      </QueryClientProvider>
+    );
+
+    fireEvent.change(screen.getByPlaceholderText("you@example.com"), {
+      target: { value: "@customuser@custom.lemmy.test" },
+    });
+    fireEvent.change(screen.getByPlaceholderText("Password"), {
+      target: { value: "supersecretpassword" },
+    });
+    const loginButtons = screen.getAllByRole("button", { name: /^Log In$/i });
+    fireEvent.click(loginButtons[loginButtons.length - 1]);
+
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    const calledUrls = fetchMock.mock.calls.map(([u]) => String(u));
+    expect(calledUrls).toContain("https://custom.lemmy.test/api/v3/user/login");
+    expect(calledUrls).toContain("/api/lemmy/auth/login");
+    expect(useAuthStore.getState().user?.username).toBe("customuser");
+  });
+});

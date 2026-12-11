@@ -24,7 +24,9 @@ export function isAllowedInstanceHost(host: string): boolean {
   if (!clean) return false;
   if (SUPPORTED_HOST_SET.has(clean)) return true;
   // Allow valid public hostnames without path/protocol/whitespace
-  return /^[a-z0-9.-]+\.[a-z]{2,}$/i.test(clean);
+  return /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/i.test(
+    clean
+  );
 }
 
 /**

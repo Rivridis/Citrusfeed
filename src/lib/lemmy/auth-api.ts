@@ -4,6 +4,12 @@ import {
   isAllowedInstanceHost,
 } from "@/config/instances";
 import {
+  formatRateLimitMessage,
+  friendlyLemmyError,
+  parseLemmyResponseBody,
+  parseRetryAfterSeconds,
+} from "./auth-shared";
+import {
   extractHost,
   formatAuthorHandle,
   formatCommunityHandle,
@@ -58,77 +64,6 @@ export interface SignupInstanceMetadata {
   };
 }
 
-function friendlyLemmyError(
-  code: string,
-  fallback: string,
-  serverMessage?: string
-): string {
-  const cleanCode = code.trim();
-  const cleanMsg = serverMessage?.trim();
-
-  const map: Record<string, string> = {
-    incorrect_login: "Incorrect email, username, or password.",
-    missing_totp_token: "Two-factor authentication code is required.",
-    incorrect_totp_token: "Invalid 2FA code. Please try again.",
-    email_not_verified:
-      "Please verify your email first (check your inbox or spam folder).",
-    registration_application_is_pending:
-      "Your registration is still awaiting moderator approval on this server.",
-    registration_denied:
-      "Your registration application was denied by this server.",
-    captcha_incorrect: "The CAPTCHA code didn't match. Please try the new one.",
-    password_incorrect: "Incorrect password.",
-    invalid_password:
-      "Password does not meet server requirements (use 10–60 characters).",
-    password_length_too_short:
-      "Password is too short (minimum 10 characters).",
-    passwords_do_not_match: "Passwords do not match.",
-    passwords_dont_match: "Passwords do not match.",
-    username_taken: "That username is already taken on this server.",
-    user_already_exists: "That username is already taken on this server.",
-    email_required: "An email address is required on this server.",
-    invalid_email:
-      "Please enter a valid email address (temporary/disposable email domains are often blocked).",
-    email_already_exists:
-      "An account with that email already exists on this server.",
-    email_domain_blocked:
-      "That email provider is blocked by this server. Please use a standard email address.",
-    domain_blocked:
-      "That email provider is blocked by this server. Please use a standard email address.",
-    invalid_username:
-      "Username must be 3+ characters using only letters, numbers, and underscores.",
-    registration_application_answer_required:
-      "Please answer the server verification question above.",
-    missing_application_answer:
-      "Please answer the server verification question above.",
-    application_question_answer_too_short:
-      "Your verification answer is too short for this server's requirements.",
-    invalid_application_answer:
-      "Your verification answer did not match this server's requirements.",
-    registration_closed:
-      "Signups are temporarily closed on this server. Click Switch to try another server.",
-    rate_limit_error: "Too many attempts. Please wait a moment and try again.",
-    couldnt_find_community: "Could not locate that community right now.",
-    downvotes_are_disabled: "Downvotes are disabled on this server.",
-    post_is_locked: "Comments are locked on this post.",
-    couldnt_find_post: "Could not locate that post on your server.",
-    couldnt_find_comment: "Could not locate that comment on your server.",
-    no_comment_edit_allowed: "You can only edit or delete your own comments.",
-  };
-
-  const mapped = map[cleanCode];
-  if (mapped && cleanMsg && cleanMsg !== cleanCode) {
-    return `${mapped} (${cleanMsg})`;
-  }
-  if (mapped) return mapped;
-  if (cleanMsg) return cleanMsg;
-  if (cleanCode) {
-    const humanized = cleanCode.replace(/_/g, " ");
-    return humanized.charAt(0).toUpperCase() + humanized.slice(1) + ".";
-  }
-  return fallback;
-}
-
 async function lemmyJsonFetch<T>(
   host: string,
   path: string,
@@ -136,6 +71,7 @@ async function lemmyJsonFetch<T>(
 ): Promise<{
   ok: boolean;
   status: number;
+  retryAfterSeconds?: number;
   data: T & { error?: string; message?: string };
 }> {
   const cleanHost = host.trim().toLowerCase();
@@ -166,14 +102,12 @@ async function lemmyJsonFetch<T>(
     );
 
     const text = await res.text();
-    let parsed: T & { error?: string; message?: string };
-    try {
-      parsed = JSON.parse(text) as T & { error?: string; message?: string };
-    } catch {
-      parsed = { error: text } as T & { error?: string; message?: string };
-    }
+    const parsed = parseLemmyResponseBody<T>(text, res.status);
+    const retryAfterSeconds = parseRetryAfterSeconds(
+      res.headers?.get?.("retry-after")
+    );
 
-    return { ok: res.ok, status: res.status, data: parsed };
+    return { ok: res.ok, status: res.status, retryAfterSeconds, data: parsed };
   } finally {
     clearTimeout(timer);
   }
@@ -422,15 +356,24 @@ export async function loginToInstance(params: {
   );
 
   if (!res.ok) {
-    const code = res.data.error ?? "";
-    const err = new Error(
-      friendlyLemmyError(
-        code,
-        `Sign in failed (${res.status}).`,
-        res.data.message
-      )
-    ) as Error & { code?: string };
-    err.code = code;
+    const code =
+      res.data.error ?? (res.status === 429 ? "rate_limit_error" : "");
+    const message =
+      code === "rate_limit_error" || res.status === 429
+        ? formatRateLimitMessage(res.retryAfterSeconds)
+        : friendlyLemmyError(
+            code,
+            `Sign in failed (${res.status}).`,
+            res.data.message
+          );
+    const err = new Error(message) as Error & {
+      code?: string;
+      status?: number;
+      retryAfterSeconds?: number;
+    };
+    err.code = code || undefined;
+    err.status = res.status;
+    err.retryAfterSeconds = res.retryAfterSeconds;
     throw err;
   }
 

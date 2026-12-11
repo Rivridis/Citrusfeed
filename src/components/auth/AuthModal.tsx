@@ -22,6 +22,12 @@ import type {
   SignupInstanceMetadata,
   SubscribedCommunitySummary,
 } from "@/lib/lemmy/auth-api";
+import {
+  type LoginFailure,
+  pickPrioritizedLoginFailure,
+  resolveLoginTargets,
+} from "@/lib/lemmy/auth-shared";
+import { directLoginOnHost } from "@/lib/lemmy/browser-auth";
 import { cn } from "@/lib/utils";
 import { syncPendingSubscriptionsIfAny, useAuthStore } from "@/stores/auth";
 
@@ -51,6 +57,7 @@ export function AuthModal() {
   const [showPassword, setShowPassword] = useState(false);
   const [loginLoading, setLoginLoading] = useState(false);
   const [loginError, setLoginError] = useState<string | null>(null);
+  const [cooldownSeconds, setCooldownSeconds] = useState(0);
   const [accountChoices, setAccountChoices] = useState<
     Array<{
       selectionToken: string;
@@ -160,62 +167,179 @@ export function AuthModal() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [authModalOpen, closeAuthModal]);
 
+  useEffect(() => {
+    if (cooldownSeconds <= 0) return;
+    const timer = setTimeout(() => {
+      setCooldownSeconds((s) => Math.max(0, s - 1));
+    }, 1000);
+    return () => clearTimeout(timer);
+  }, [cooldownSeconds]);
+
   if (!authModalOpen) return null;
+
+  type LoginApiResponse = {
+    user?: PublicUserProfile;
+    subscribedCommunities?: SubscribedCommunitySummary[];
+    multipleAccounts?: boolean;
+    accounts?: Array<{
+      selectionToken: string;
+      user: PublicUserProfile;
+      subscribedCount: number;
+    }>;
+    error?: string;
+    code?: string;
+    detectedHost?: string;
+    retryAfterSeconds?: number;
+  };
+
+  const completeAuthenticatedSession = async (data: LoginApiResponse) => {
+    if (data.multipleAccounts && data.accounts?.length) {
+      setAccountChoices(data.accounts);
+      return;
+    }
+    if (!data.user) {
+      throw new Error(data.error || "Sign in failed.");
+    }
+    setSessionData(data.user, data.subscribedCommunities ?? []);
+    await syncPendingSubscriptionsIfAny();
+    await queryClient.invalidateQueries({ queryKey: ["feed"] });
+
+    const updatedSubs = useAuthStore.getState().subscribedCommunities;
+    setAccountChoices([]);
+    closeAuthModal();
+    if (updatedSubs.length === 0) {
+      openOnboarding();
+    }
+  };
 
   const handleLoginSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (loginLoading || cooldownSeconds > 0) return;
+
+    const rawIdentifier = effectiveLoginId.trim();
+    if (!rawIdentifier || !loginPassword) {
+      setLoginError("Email and password are required.");
+      return;
+    }
+
+    const resolved = resolveLoginTargets({
+      rawIdentifier,
+      customHost: customServer.trim() || totpHost || undefined,
+    });
+    if (!resolved.ok) {
+      setLoginError(resolved.error);
+      return;
+    }
+
     setLoginError(null);
     setLoginLoading(true);
 
     try {
-      const targetHost = customServer.trim() || totpHost || undefined;
-      const res = await fetch("/api/lemmy/auth/login", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          usernameOrEmail: effectiveLoginId,
-          password: loginPassword,
-          ...(targetHost ? { instanceHost: targetHost } : {}),
-          ...(needsTotp && totpToken ? { totpToken } : {}),
-        }),
-      });
-      const data = (await res.json()) as {
-        user?: PublicUserProfile;
-        subscribedCommunities?: SubscribedCommunitySummary[];
-        multipleAccounts?: boolean;
-        accounts?: Array<{
-          selectionToken: string;
-          user: PublicUserProfile;
-          subscribedCount: number;
-        }>;
-        error?: string;
-        code?: string;
-        detectedHost?: string;
-      };
+      const directResults = await Promise.all(
+        resolved.candidateHosts.map((host) =>
+          directLoginOnHost({
+            host,
+            usernameOrEmail: resolved.loginIdentifier,
+            password: loginPassword,
+            totpToken:
+              needsTotp && totpToken.trim() ? totpToken.trim() : undefined,
+          })
+        )
+      );
 
-      if (res.ok && data.multipleAccounts && data.accounts?.length) {
-        setAccountChoices(data.accounts);
+      const directSuccesses = directResults.filter((r) => r.kind === "ok");
+      const directErrors = directResults.filter((r) => r.kind === "error");
+      const corsBlockedHosts = directResults
+        .filter((r) => r.kind === "cors_or_network")
+        .map((r) => r.host);
+
+      if (directSuccesses.length > 0) {
+        const res = await fetch("/api/lemmy/auth/session", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            accounts: directSuccesses.map((s) => ({
+              instanceHost: s.host,
+              jwt: s.jwt,
+            })),
+          }),
+        });
+        const data = (await res.json()) as LoginApiResponse;
+        if (!res.ok) {
+          throw new Error(data.error || "Sign in failed.");
+        }
+        await completeAuthenticatedSession(data);
         return;
       }
 
-      if (!res.ok || !data.user) {
-        if (data.code === "missing_totp_token") {
-          setNeedsTotp(true);
-          if (data.detectedHost) setTotpHost(data.detectedHost);
+      const failures: LoginFailure[] = directErrors.map((err) => ({
+        host: err.host,
+        message: err.message,
+        code: err.code,
+        status: err.status,
+        retryAfterSeconds: err.retryAfterSeconds,
+      }));
+
+      // Fall back to server proxy only if direct browser login was blocked by CORS/network
+      if (corsBlockedHosts.length > 0) {
+        if (typeof navigator !== "undefined" && navigator.onLine === false) {
+          throw new Error(
+            "You appear to be offline. Please check your connection and try again."
+          );
         }
-        throw new Error(data.error || "Sign in failed.");
+
+        const fallbackHost =
+          corsBlockedHosts.length === 1
+            ? corsBlockedHosts[0]
+            : customServer.trim() || totpHost || undefined;
+
+        const res = await fetch("/api/lemmy/auth/login", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            usernameOrEmail:
+              corsBlockedHosts.length === 1
+                ? resolved.loginIdentifier
+                : rawIdentifier,
+            password: loginPassword,
+            ...(fallbackHost ? { instanceHost: fallbackHost } : {}),
+            ...(needsTotp && totpToken.trim()
+              ? { totpToken: totpToken.trim() }
+              : {}),
+          }),
+        });
+        const data = (await res.json()) as LoginApiResponse;
+
+        if (res.ok && ((data.multipleAccounts && data.accounts?.length) || data.user)) {
+          await completeAuthenticatedSession(data);
+          return;
+        }
+
+        failures.push({
+          host: data.detectedHost ?? fallbackHost,
+          message: data.error || "Sign in failed.",
+          code: data.code ?? (res.status === 429 ? "rate_limit_error" : undefined),
+          status: res.status,
+          retryAfterSeconds: data.retryAfterSeconds,
+        });
       }
 
-      setSessionData(data.user, data.subscribedCommunities ?? []);
-      await syncPendingSubscriptionsIfAny();
-      await queryClient.invalidateQueries({ queryKey: ["feed"] });
-
-      const updatedSubs = useAuthStore.getState().subscribedCommunities;
-      setAccountChoices([]);
-      closeAuthModal();
-      if (updatedSubs.length === 0) {
-        openOnboarding();
+      const prioritized = pickPrioritizedLoginFailure(failures);
+      if (prioritized?.code === "missing_totp_token") {
+        setNeedsTotp(true);
+        if (prioritized.host) setTotpHost(prioritized.host);
+      } else if (
+        prioritized?.code === "rate_limit_error" ||
+        prioritized?.status === 429
+      ) {
+        const wait = Math.min(
+          Math.max(prioritized.retryAfterSeconds ?? 10, 5),
+          60
+        );
+        setCooldownSeconds(wait);
       }
+
+      throw new Error(prioritized?.message || "Sign in failed.");
     } catch (err) {
       setLoginError(err instanceof Error ? err.message : "Sign in failed.");
     } finally {
@@ -522,16 +646,22 @@ export function AuthModal() {
                 </button>
               </div>
             ) : (
-              <form onSubmit={handleLoginSubmit} className="space-y-4">
+              <form onSubmit={handleLoginSubmit} noValidate className="space-y-4">
               <div>
                 <label className="block text-xs font-semibold text-[var(--text-secondary)] mb-1.5">
                   {customServer.trim() ? "Email or Username" : "Email"}
                 </label>
                 <input
-                  type={customServer.trim() ? "text" : "email"}
+                  type="text"
+                  inputMode={customServer.trim() ? "text" : "email"}
                   required
                   value={effectiveLoginId}
-                  onChange={(e) => setLoginId(e.target.value)}
+                  onChange={(e) => {
+                    setLoginId(e.target.value);
+                    setNeedsTotp(false);
+                    setTotpHost(undefined);
+                    setTotpToken("");
+                  }}
                   placeholder={
                     customServer.trim()
                       ? "you@example.com or username"
@@ -617,7 +747,13 @@ export function AuthModal() {
                       type="text"
                       list="citrusfeed-known-servers"
                       value={customServer}
-                      onChange={(e) => setCustomServer(e.target.value)}
+                      onChange={(e) => {
+                        setCustomServer(e.target.value);
+                        setCooldownSeconds(0);
+                        setNeedsTotp(false);
+                        setTotpHost(undefined);
+                        setTotpToken("");
+                      }}
                       placeholder="e.g. lemmy.world or programming.dev"
                       className="w-full h-9 px-3 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]/40"
                     />
@@ -635,18 +771,25 @@ export function AuthModal() {
               </div>
 
               {loginError && (
-                <div className="p-3 rounded-2xl bg-rose-500/10 border border-rose-500/20 text-xs text-rose-500 font-medium">
+                <div
+                  role="alert"
+                  className="p-3 rounded-2xl bg-rose-500/10 border border-rose-500/20 text-xs text-rose-500 font-medium"
+                >
                   {loginError}
                 </div>
               )}
 
               <button
                 type="submit"
-                disabled={loginLoading}
+                disabled={loginLoading || cooldownSeconds > 0}
                 className="w-full h-11 rounded-full bg-[var(--accent)] hover:bg-[var(--accent-hover)] disabled:opacity-60 text-white text-sm font-bold flex items-center justify-center gap-2 shadow-sm transition-colors cursor-pointer"
               >
                 {loginLoading && <Loader2 className="h-4 w-4 animate-spin" />}
-                <span>Log In</span>
+                <span>
+                  {cooldownSeconds > 0
+                    ? `Try again in ${cooldownSeconds}s`
+                    : "Log In"}
+                </span>
               </button>
 
               <p className="text-center text-xs text-[var(--text-secondary)] pt-1">
