@@ -10,6 +10,7 @@ import type {
   FeedSort,
   TopPeriod,
 } from "@/lib/lemmy/types";
+import { useAuthStore } from "@/stores/auth";
 import { PostCard } from "./PostCard";
 import { SortBar } from "./SortBar";
 
@@ -40,14 +41,23 @@ export function PostFeed({
   source,
   initialPage,
   hideCommunity = false,
+  initialIncludeNsfw = false,
+  initialHasSession = false,
 }: {
   source: FeedSource;
   initialPage?: FeedPage;
   hideCommunity?: boolean;
+  initialIncludeNsfw?: boolean;
+  initialHasSession?: boolean;
 }) {
+  const { user, initialized } = useAuthStore();
   const [sort, setSort] = useState<FeedSort>("Hot");
   const [topPeriod, setTopPeriod] = useState<TopPeriod>("TopDay");
   const sentinelRef = useRef<HTMLDivElement>(null);
+
+  const includeNsfw = initialized
+    ? Boolean(user?.showNsfw)
+    : initialHasSession && initialIncludeNsfw;
 
   const isDefaultView = sort === "Hot" && topPeriod === "TopDay";
 
@@ -61,6 +71,7 @@ export function PostFeed({
         : source.topicSlug,
     sort,
     sort === "Top" ? topPeriod : "none",
+    includeNsfw ? "nsfw" : "sfw",
   ];
 
   const {
@@ -76,14 +87,17 @@ export function PostFeed({
     staleTime: 60 * 1000,
     initialPageParam: undefined as string | undefined,
     initialData:
-      isDefaultView && initialPage
+      isDefaultView && initialPage && includeNsfw === initialIncludeNsfw
         ? {
             pages: [initialPage],
             pageParams: [undefined],
           }
         : undefined,
     queryFn: async ({ pageParam }) => {
-      const params = new URLSearchParams({ sort });
+      const params = new URLSearchParams({
+        sort,
+        nsfw: includeNsfw ? "1" : "0",
+      });
       if (sort === "Top") params.set("topPeriod", topPeriod);
       if (typeof pageParam === "string" && pageParam) {
         params.set("cursor", pageParam);

@@ -148,6 +148,7 @@ export async function getFeedPosts(options: {
   communitySlug?: string;
   pageCursor?: string;
   limit?: number;
+  includeNsfw?: boolean;
   auth?: { jwt: string; instanceHost: string };
 }): Promise<FeedPage> {
   const {
@@ -157,6 +158,7 @@ export async function getFeedPosts(options: {
     communitySlug,
     pageCursor,
     limit = 20,
+    includeNsfw = false,
     auth,
   } = options;
 
@@ -165,6 +167,11 @@ export async function getFeedPosts(options: {
     : undefined;
 
   const sourceHost = auth?.instanceHost ?? extractHost(getGatewayUrl());
+  const showNsfwParam = includeNsfw ? "true" : "false";
+  const allowPost = (p: RawLemmyPostView) =>
+    !p.post.removed &&
+    !p.post.deleted &&
+    (includeNsfw || (!p.post.nsfw && !p.community.nsfw));
 
   if (listing === "Subscribed" && auth && !communityName) {
     const data = await fetchWithAuthOrGateway<RawPostListResponse>(
@@ -172,7 +179,7 @@ export async function getFeedPosts(options: {
       {
         type_: "Subscribed",
         sort: resolveLemmySort(sort, topPeriod),
-        show_nsfw: "true",
+        show_nsfw: showNsfwParam,
         page_cursor: pageCursor,
         limit,
       },
@@ -182,7 +189,7 @@ export async function getFeedPosts(options: {
     );
     return {
       posts: (data.posts ?? [])
-        .filter((p) => !p.post.removed && !p.post.deleted)
+        .filter(allowPost)
         .map((p) => normalizePost(p, sourceHost)),
       nextPage: data.next_page,
     };
@@ -200,7 +207,7 @@ export async function getFeedPosts(options: {
           : "All",
       sort: resolveLemmySort(sort, topPeriod),
       community_name: communityName,
-      show_nsfw: "true",
+      show_nsfw: showNsfwParam,
       page_cursor: pageCursor,
       limit,
     },
@@ -210,7 +217,7 @@ export async function getFeedPosts(options: {
   );
 
   const posts = (data.posts ?? [])
-    .filter((p) => !p.post.removed && !p.post.deleted)
+    .filter(allowPost)
     .map((p) => normalizePost(p, sourceHost));
 
   return {
@@ -264,6 +271,7 @@ export async function getTopicFeed(options: {
   sort?: FeedSort;
   topPeriod?: TopPeriod;
   pageCursor?: string;
+  includeNsfw?: boolean;
   auth?: { jwt: string; instanceHost: string };
 }): Promise<FeedPage> {
   const topic = findTopicBySlug(options.topicSlug);
@@ -273,6 +281,7 @@ export async function getTopicFeed(options: {
 
   const sort = options.sort ?? "Hot";
   const topPeriod = options.topPeriod ?? "TopDay";
+  const includeNsfw = options.includeNsfw === true;
   const sourceHost = options.auth?.instanceHost ?? extractHost(getGatewayUrl());
   const prevCursors = decodeTopicCursors(options.pageCursor);
   const nextCursors: TopicCursorMap = {};
@@ -289,7 +298,7 @@ export async function getTopicFeed(options: {
           type_: "All",
           sort: resolveLemmySort(sort, topPeriod),
           community_name: c.lemmyName,
-          show_nsfw: "true",
+          show_nsfw: includeNsfw ? "true" : "false",
           page_cursor: prevCursors?.[c.lemmyName] ?? undefined,
           limit: 8,
         },
@@ -313,6 +322,7 @@ export async function getTopicFeed(options: {
     nextCursors[r.value.lemmyName] = r.value.next_page;
     for (const raw of r.value.posts) {
       if (raw.post.removed || raw.post.deleted) continue;
+      if (!includeNsfw && (raw.post.nsfw || raw.community.nsfw)) continue;
       if (seen.has(raw.post.id)) continue;
       seen.add(raw.post.id);
       merged.push(normalizePost(raw, sourceHost));
@@ -726,7 +736,7 @@ export async function searchAll(options: {
   if (!q) return { posts: [], communities: [] };
 
   const mode: SearchMode = options.mode ?? "all";
-  const includeNsfw = options.includeNsfw !== false;
+  const includeNsfw = options.includeNsfw === true;
   const lemmySort =
     options.sort === "New"
       ? "New"

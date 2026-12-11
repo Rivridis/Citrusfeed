@@ -9,10 +9,12 @@ export function HomeFeedClient({
   initialPage,
   initialWasSubscribed,
   initialHasSession = false,
+  initialIncludeNsfw = false,
 }: {
   initialPage?: FeedPage;
   initialWasSubscribed: boolean;
   initialHasSession?: boolean;
+  initialIncludeNsfw?: boolean;
 }) {
   const { user, initialized, subscribedCommunities, openOnboarding } =
     useAuthStore();
@@ -58,6 +60,8 @@ export function HomeFeedClient({
         initialPage={
           useSubscribed === initialWasSubscribed ? initialPage : undefined
         }
+        initialIncludeNsfw={initialIncludeNsfw}
+        initialHasSession={initialHasSession}
       />
     </div>
   );

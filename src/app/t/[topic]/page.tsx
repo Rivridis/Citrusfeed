@@ -35,11 +35,16 @@ export default async function TopicFeedPage({
   if (!topic) notFound();
 
   let initialPage: FeedPage | undefined;
+  let includeNsfw = false;
+  let hasSession = false;
   try {
     const session = await getSession();
+    hasSession = Boolean(session);
+    includeNsfw = Boolean(session?.showNsfw);
     initialPage = await getTopicFeed({
       topicSlug: topic.slug,
       sort: "Hot",
+      includeNsfw,
       auth: session
         ? { jwt: session.jwt, instanceHost: session.instanceHost }
         : undefined,
@@ -137,6 +142,8 @@ export default async function TopicFeedPage({
       <PostFeed
         source={{ mode: "topic", topicSlug: topic.slug }}
         initialPage={initialPage}
+        initialIncludeNsfw={includeNsfw}
+        initialHasSession={hasSession}
       />
     </AppShell>
   );

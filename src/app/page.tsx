@@ -9,6 +9,7 @@ export const dynamic = "force-dynamic";
 export default async function HomePage() {
   const session = await getSession();
   const hasSession = Boolean(session);
+  const includeNsfw = Boolean(session?.showNsfw);
   let initialPage: FeedPage | undefined;
   let initialWasSubscribed = false;
 
@@ -17,6 +18,7 @@ export default async function HomePage() {
       getFeedPosts({
         listing: "Subscribed",
         sort: "Hot",
+        includeNsfw,
         auth: { jwt: session.jwt, instanceHost: session.instanceHost },
       }),
       350
@@ -29,7 +31,12 @@ export default async function HomePage() {
       } else {
         // User has a session with 0 posts in Following; race Popular fallback briefly
         initialPage = await raceWithTimeout(
-          getFeedPosts({ listing: "Popular", sort: "Hot" }),
+          getFeedPosts({
+            listing: "Popular",
+            sort: "Hot",
+            includeNsfw,
+            auth: { jwt: session.jwt, instanceHost: session.instanceHost },
+          }),
           250
         );
       }
@@ -39,7 +46,7 @@ export default async function HomePage() {
     }
   } else {
     initialPage = await raceWithTimeout(
-      getFeedPosts({ listing: "Popular", sort: "Hot" }),
+      getFeedPosts({ listing: "Popular", sort: "Hot", includeNsfw: false }),
       350
     );
   }
@@ -50,6 +57,7 @@ export default async function HomePage() {
         initialPage={initialPage}
         initialWasSubscribed={initialWasSubscribed}
         initialHasSession={hasSession}
+        initialIncludeNsfw={includeNsfw}
       />
     </AppShell>
   );

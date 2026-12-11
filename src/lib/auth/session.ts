@@ -10,6 +10,7 @@ export interface AuthSession {
   username: string;
   userId: number;
   avatar?: string;
+  showNsfw?: boolean;
   expiresAt: number;
 }
 
@@ -96,6 +97,7 @@ interface PendingSelectionPayload {
   username: string;
   userId: number;
   avatar?: string;
+  showNsfw?: boolean;
   expiresAt: number;
 }
 
@@ -144,6 +146,7 @@ export function decryptPendingSelection(
       username: parsed.username,
       userId: parsed.userId,
       avatar: parsed.avatar,
+      showNsfw: parsed.showNsfw,
     };
   } catch {
     return null;

@@ -323,8 +323,9 @@ export function TopBar({ customTitle }: { customTitle?: string }) {
                     <button
                       type="button"
                       disabled={savingNsfw}
+                      title="Enable or disable NSFW content across feeds and search"
                       onClick={() => {
-                        const nextShow = !(user.showNsfw ?? true);
+                        const nextShow = !Boolean(user.showNsfw);
                         const applyShowNsfw = async () => {
                           setSavingNsfw(true);
                           try {
@@ -363,17 +364,17 @@ export function TopBar({ customTitle }: { customTitle?: string }) {
                     >
                       <span className="inline-flex items-center gap-2">
                         <Eye className="h-3.5 w-3.5 text-[var(--text-secondary)]" />
-                        <span>Show NSFW in Search</span>
+                        <span>Show NSFW</span>
                       </span>
                       <span
                         className={cn(
                           "px-1.5 py-0.5 rounded text-[10px] font-bold uppercase",
-                          (user.showNsfw ?? true)
+                          Boolean(user.showNsfw)
                             ? "bg-[var(--accent-soft)] text-[var(--accent)]"
                             : "bg-[var(--bg-subtle)] text-[var(--text-muted)]"
                         )}
                       >
-                        {(user.showNsfw ?? true) ? "On" : "Off"}
+                        {Boolean(user.showNsfw) ? "On" : "Off"}
                       </span>
                     </button>
                     <button

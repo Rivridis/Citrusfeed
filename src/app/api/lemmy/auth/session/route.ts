@@ -71,6 +71,7 @@ export async function POST(request: NextRequest) {
         username: winner.user.username,
         userId: winner.user.id,
         avatar: winner.user.avatar,
+        showNsfw: Boolean(winner.user.showNsfw),
       });
 
       return NextResponse.json({
@@ -89,6 +90,7 @@ export async function POST(request: NextRequest) {
             username: s.user.username,
             userId: s.user.id,
             avatar: s.user.avatar,
+            showNsfw: Boolean(s.user.showNsfw),
           }),
           user: s.user,
           subscribedCount: s.subscribedCommunities.length,

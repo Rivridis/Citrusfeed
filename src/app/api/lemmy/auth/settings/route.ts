@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getSession } from "@/lib/auth/session";
+import { getSession, setSessionCookie } from "@/lib/auth/session";
 import { updateUserNsfwSettings } from "@/lib/lemmy/auth-api";
 import { invalidateAuthReadCache } from "@/lib/lemmy/client";
 
@@ -25,6 +25,17 @@ export async function POST(request: NextRequest) {
       blurNsfw: body.blurNsfw,
     });
     invalidateAuthReadCache(session.jwt);
+
+    if (body.showNsfw !== undefined) {
+      await setSessionCookie({
+        jwt: session.jwt,
+        instanceHost: session.instanceHost,
+        username: siteData.user.username,
+        userId: siteData.user.id,
+        avatar: siteData.user.avatar,
+        showNsfw: Boolean(siteData.user.showNsfw),
+      });
+    }
 
     return NextResponse.json(siteData);
   } catch (error) {

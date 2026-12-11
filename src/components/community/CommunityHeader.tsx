@@ -12,9 +12,13 @@ import { SubscribeButton } from "./SubscribeButton";
 export function CommunityView({
   community,
   initialPage,
+  initialIncludeNsfw = false,
+  initialHasSession = false,
 }: {
   community: CleanCommunity;
   initialPage?: FeedPage;
+  initialIncludeNsfw?: boolean;
+  initialHasSession?: boolean;
 }) {
   const [mobileTab, setMobileTab] = useState<"posts" | "about">("posts");
 
@@ -108,6 +112,8 @@ export function CommunityView({
           source={{ mode: "community", communitySlug: community.slug }}
           initialPage={initialPage}
           hideCommunity
+          initialIncludeNsfw={initialIncludeNsfw}
+          initialHasSession={initialHasSession}
         />
       </div>
     </div>

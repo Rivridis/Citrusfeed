@@ -49,10 +49,12 @@ export function SearchResultsView({
   initialQuery,
   initialCommunities,
   initialAuthenticated = false,
+  initialIncludeNsfw = false,
 }: {
   initialQuery: string;
   initialCommunities?: CleanCommunity[];
   initialAuthenticated?: boolean;
+  initialIncludeNsfw?: boolean;
 }) {
   const queryClient = useQueryClient();
   const router = useRouter();
@@ -64,10 +66,11 @@ export function SearchResultsView({
   const [input, setInput] = useState(initialQuery);
   const [tab, setTab] = useState<"posts" | "communities">("posts");
   const [sort, setSort] = useState<FeedSort>("Hot");
-  const [localNsfwFilter, setLocalNsfwFilter] = useState(true);
   const [updatingNsfw, setUpdatingNsfw] = useState(false);
 
-  const includeNsfw = user ? (user.showNsfw ?? true) && localNsfwFilter : false;
+  const includeNsfw = initialized
+    ? Boolean(user?.showNsfw)
+    : initialAuthenticated && initialIncludeNsfw;
   const trimmedQuery = initialQuery.trim();
   const nsfwFlag = includeNsfw ? "1" : "0";
 
@@ -86,7 +89,7 @@ export function SearchResultsView({
       initialCommunities &&
       sort === "Hot" &&
       Boolean(user) === initialAuthenticated &&
-      localNsfwFilter
+      includeNsfw === initialIncludeNsfw
         ? initialCommunities
         : undefined,
     enabled: Boolean(trimmedQuery) && initialized,
@@ -136,7 +139,7 @@ export function SearchResultsView({
     router.push(`/search?q=${encodeURIComponent(trimmed)}`);
   };
 
-  const handleToggleSearchNsfw = async () => {
+  const handleToggleNsfw = async () => {
     if (!user) {
       openLogin();
       return;
@@ -144,29 +147,25 @@ export function SearchResultsView({
 
     const nextEnabled = !includeNsfw;
     const applyNsfwToggle = async () => {
-      setLocalNsfwFilter(nextEnabled);
-
-      if (nextEnabled && user.showNsfw === false) {
-        setUpdatingNsfw(true);
-        try {
-          const res = await fetch("/api/lemmy/auth/settings", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ showNsfw: true }),
-          });
-          if (res.ok) {
-            const updated = (await res.json()) as {
-              user: PublicUserProfile;
-              subscribedCommunities: SubscribedCommunitySummary[];
-            };
-            setSessionData(updated.user, updated.subscribedCommunities);
-          }
-        } finally {
-          setUpdatingNsfw(false);
+      setUpdatingNsfw(true);
+      try {
+        const res = await fetch("/api/lemmy/auth/settings", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ showNsfw: nextEnabled }),
+        });
+        if (res.ok) {
+          const updated = (await res.json()) as {
+            user: PublicUserProfile;
+            subscribedCommunities: SubscribedCommunitySummary[];
+          };
+          setSessionData(updated.user, updated.subscribedCommunities);
+          await queryClient.invalidateQueries({ queryKey: ["search"] });
+          await queryClient.invalidateQueries({ queryKey: ["feed"] });
         }
+      } finally {
+        setUpdatingNsfw(false);
       }
-
-      await queryClient.invalidateQueries({ queryKey: ["search"] });
     };
 
     if (nextEnabled) {
@@ -307,11 +306,11 @@ export function SearchResultsView({
               <button
                 type="button"
                 disabled={updatingNsfw}
-                onClick={handleToggleSearchNsfw}
+                onClick={handleToggleNsfw}
                 title={
                   user
-                    ? "Toggle NSFW items in search results"
-                    : "Sign in to include NSFW search results"
+                    ? "Toggle NSFW content across feeds and search"
+                    : "Sign in to enable NSFW content"
                 }
                 className={cn(
                   "inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold transition-colors cursor-pointer disabled:opacity-60",
@@ -325,13 +324,7 @@ export function SearchResultsView({
                 ) : (
                   <EyeOff className="h-3.5 w-3.5" />
                 )}
-                <span>
-                  {user
-                    ? includeNsfw
-                      ? "NSFW: Included"
-                      : "NSFW: Hidden"
-                    : "Include NSFW"}
-                </span>
+                <span>{includeNsfw ? "NSFW: On" : "NSFW: Off"}</span>
               </button>
 
               {(isFetching || updatingNsfw) && (

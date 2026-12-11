@@ -18,14 +18,15 @@ export default async function SearchPage({
 }) {
   const { q = "", nsfw } = await searchParams;
   const query = q.trim();
-  const includeNsfw = nsfw !== "0";
+  const session = await getSession();
+  const initialAuthenticated = Boolean(session);
+  const includeNsfw = session
+    ? nsfw === "1" || (nsfw !== "0" && Boolean(session.showNsfw))
+    : false;
 
   let initialCommunities: CleanCommunity[] | undefined;
-  let initialAuthenticated = false;
   if (query) {
     try {
-      const session = await getSession();
-      initialAuthenticated = Boolean(session);
       // Resolve fast community matches within a short 800ms SSR budget; never block navigation on slow Posts FTS
       const fastResult = await raceWithTimeout(
         searchAll({
@@ -53,6 +54,7 @@ export default async function SearchPage({
         initialQuery={query}
         initialCommunities={initialCommunities}
         initialAuthenticated={initialAuthenticated}
+        initialIncludeNsfw={includeNsfw}
       />
     </AppShell>
   );

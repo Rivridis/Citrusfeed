@@ -13,10 +13,12 @@ export const metadata: Metadata = {
 
 export default async function PopularFeedPage() {
   const session = await getSession();
+  const includeNsfw = Boolean(session?.showNsfw);
   const initialPage: FeedPage | undefined = await raceWithTimeout(
     getFeedPosts({
       listing: "Popular",
       sort: "Hot",
+      includeNsfw,
       auth: session
         ? { jwt: session.jwt, instanceHost: session.instanceHost }
         : undefined,
@@ -29,6 +31,8 @@ export default async function PopularFeedPage() {
       <PostFeed
         source={{ mode: "listing", listing: "Popular" }}
         initialPage={initialPage}
+        initialIncludeNsfw={includeNsfw}
+        initialHasSession={Boolean(session)}
       />
     </AppShell>
   );

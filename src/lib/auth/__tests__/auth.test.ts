@@ -5,10 +5,12 @@ import {
   SIGNUP_INSTANCES,
 } from "@/config/instances";
 import {
+  fetchAuthenticatedUserSite,
   getRotatedSignupConfig,
   loginToInstance,
   registerOnInstance,
 } from "@/lib/lemmy/auth-api";
+import { getFeedPosts } from "@/lib/lemmy/client";
 import {
   parseLemmyResponseBody,
   pickPrioritizedLoginFailure,
@@ -326,5 +328,102 @@ describe("Signup rotation and login parsing", () => {
     ]);
     expect(picked?.host).toBe("lemmy.world");
     expect(picked?.code).toBe("rate_limit_error");
+  });
+
+  it("keeps NSFW off by default during registration, site fetch, and feed reads", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify({ registration_created: true }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        text: async () =>
+          JSON.stringify({
+            my_user: {
+              local_user_view: {
+                person: { id: 10, name: "alex" },
+              },
+              follows: [],
+            },
+          }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          posts: [
+            {
+              post: {
+                id: 1,
+                name: "SFW Post",
+                published: "2026-01-01T00:00:00Z",
+                nsfw: false,
+                featured_local: false,
+                featured_community: false,
+                locked: false,
+                removed: false,
+                deleted: false,
+              },
+              community: {
+                id: 1,
+                name: "general",
+                title: "General",
+                nsfw: false,
+                actor_id: "https://lemmy.world/c/general",
+              },
+              creator: { id: 2, name: "user" },
+              counts: { score: 5, comments: 1 },
+            },
+            {
+              post: {
+                id: 2,
+                name: "NSFW Post",
+                published: "2026-01-01T00:00:00Z",
+                nsfw: true,
+                featured_local: false,
+                featured_community: false,
+                locked: false,
+                removed: false,
+                deleted: false,
+              },
+              community: {
+                id: 1,
+                name: "general",
+                title: "General",
+                nsfw: false,
+                actor_id: "https://lemmy.world/c/general",
+              },
+              creator: { id: 2, name: "user" },
+              counts: { score: 5, comments: 1 },
+            },
+          ],
+        }),
+      });
+
+    vi.stubGlobal("fetch", fetchMock);
+
+    await registerOnInstance({
+      instanceHost: "lemmy.world",
+      username: "alex",
+      password: "supersecurepassword",
+      passwordVerify: "supersecurepassword",
+    });
+    const registerBody = JSON.parse(
+      String(fetchMock.mock.calls[0]?.[1]?.body ?? "{}")
+    );
+    expect(registerBody.show_nsfw).toBe(false);
+
+    const site = await fetchAuthenticatedUserSite("lemmy.world", "jwt-xyz");
+    expect(site.user.showNsfw).toBe(false);
+
+    const feed = await getFeedPosts({ listing: "Popular", sort: "New" });
+    expect(String(fetchMock.mock.calls[2]?.[0])).toContain("show_nsfw=false");
+    expect(feed.posts.map((p) => p.id)).toEqual([1]);
+
+    vi.unstubAllGlobals();
   });
 });

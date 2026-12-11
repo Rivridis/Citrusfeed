@@ -40,6 +40,17 @@ function parseCommentSort(val: string | null): CommentSort {
   return "Top";
 }
 
+function resolveIncludeNsfw(
+  session: Awaited<ReturnType<typeof getSession>>,
+  sp: URLSearchParams
+): boolean {
+  if (!session) return false;
+  const nsfwParam = sp.get("nsfw");
+  if (nsfwParam === "1") return true;
+  if (nsfwParam === "0") return false;
+  return Boolean(session.showNsfw);
+}
+
 export async function GET(
   request: NextRequest,
   context: { params: Promise<{ endpoint: string[] }> }
@@ -66,6 +77,7 @@ export async function GET(
           communitySlug: sp.get("community") ?? undefined,
           pageCursor: sp.get("cursor") ?? undefined,
           limit: Math.min(30, Number(sp.get("limit") ?? 20) || 20),
+          includeNsfw: resolveIncludeNsfw(session, sp),
           auth: session
             ? { jwt: session.jwt, instanceHost: session.instanceHost }
             : undefined,
@@ -87,6 +99,7 @@ export async function GET(
           sort: parseFeedSort(sp.get("sort")),
           topPeriod: parseTopPeriod(sp.get("topPeriod")),
           pageCursor: sp.get("cursor") ?? undefined,
+          includeNsfw: resolveIncludeNsfw(session, sp),
           auth: session
             ? { jwt: session.jwt, instanceHost: session.instanceHost }
             : undefined,
@@ -136,8 +149,8 @@ export async function GET(
         const mode: SearchMode =
           rawMode === "communities" || rawMode === "posts" ? rawMode : "all";
         const page = Math.max(1, Number(sp.get("page") ?? 1) || 1);
-        const includeNsfw = sp.get("nsfw") !== "0";
         const session = await getSession();
+        const includeNsfw = resolveIncludeNsfw(session, sp);
         const data = await searchAll({
           query,
           mode,

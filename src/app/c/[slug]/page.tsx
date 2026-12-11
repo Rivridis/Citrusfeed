@@ -36,13 +36,18 @@ export default async function CommunityPage({
     >
   > | null = null;
 
+  let includeNsfw = false;
+  let hasSession = false;
   try {
     const session = await getSession();
+    hasSession = Boolean(session);
+    includeNsfw = Boolean(session?.showNsfw);
     loaded = await Promise.all([
       getCommunityDetail(slug),
       getFeedPosts({
         communitySlug: slug,
         sort: "Hot",
+        includeNsfw,
         auth: session
           ? { jwt: session.jwt, instanceHost: session.instanceHost }
           : undefined,
@@ -78,7 +83,12 @@ export default async function CommunityPage({
       mobileTitle={community.handle}
       rightSidebar={<CommunityInfoPanel community={community} />}
     >
-      <CommunityView community={community} initialPage={initialPage} />
+      <CommunityView
+        community={community}
+        initialPage={initialPage}
+        initialIncludeNsfw={includeNsfw}
+        initialHasSession={hasSession}
+      />
     </AppShell>
   );
 }

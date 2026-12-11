@@ -20,6 +20,8 @@ import { VoteControl } from "@/components/common/VoteControl";
 import { SubscribeButton } from "@/components/community/SubscribeButton";
 import { HomeFeedClient } from "@/components/feed/HomeFeedClient";
 import { PostCard } from "@/components/feed/PostCard";
+import { PostFeed } from "@/components/feed/PostFeed";
+import { TopBar } from "@/components/layout/TopBar";
 import {
   shouldTrackApiFetch,
   TopLoadingRibbonView,
@@ -33,6 +35,8 @@ vi.mock("next/navigation", () => ({
     push: vi.fn(),
     back: vi.fn(),
   }),
+  usePathname: () => "/",
+  useSearchParams: () => new URLSearchParams(),
 }));
 
 vi.mock("next/link", () => ({
@@ -986,5 +990,124 @@ describe("AuthModal direct browser login & rate-limit handling", () => {
     expect(calledUrls).toContain("https://custom.lemmy.test/api/v3/user/login");
     expect(calledUrls).toContain("/api/lemmy/auth/login");
     expect(useAuthStore.getState().user?.username).toBe("customuser");
+  });
+});
+
+describe("Global NSFW toggle & feed filtering", () => {
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+  });
+
+  it("shows 'Show NSFW' Off by default in TopBar and saves showNsfw across feeds when toggled", async () => {
+    usePreferencesStore.setState({
+      adultConfirmed: true,
+      adultModalMounted: false,
+    });
+    useAuthStore.setState({
+      initialized: true,
+      user: {
+        id: 1,
+        username: "tester",
+        handle: "tester",
+        displayName: "Tester",
+        instanceHost: "lemmy.world",
+        fullHandle: "tester@lemmy.world",
+        showNsfw: false,
+        blurNsfw: true,
+      },
+    });
+
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        user: {
+          id: 1,
+          username: "tester",
+          handle: "tester",
+          displayName: "Tester",
+          instanceHost: "lemmy.world",
+          fullHandle: "tester@lemmy.world",
+          showNsfw: true,
+          blurNsfw: true,
+        },
+        subscribedCommunities: [],
+      }),
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const qc = new QueryClient();
+    render(
+      <QueryClientProvider client={qc}>
+        <TopBar />
+      </QueryClientProvider>
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /tester/i }));
+    expect(screen.queryByText("Show NSFW in Search")).not.toBeInTheDocument();
+    const toggleBtn = screen.getByRole("button", { name: /Show NSFW/i });
+    expect(toggleBtn).toHaveTextContent("Off");
+
+    fireEvent.click(toggleBtn);
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/lemmy/auth/settings",
+      expect.objectContaining({
+        method: "POST",
+        body: JSON.stringify({ showNsfw: true }),
+      })
+    );
+    expect(useAuthStore.getState().user?.showNsfw).toBe(true);
+  });
+
+  it("passes nsfw=0 in PostFeed when logged out or disabled, and nsfw=1 when enabled", async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ posts: [] }),
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    useAuthStore.setState({ initialized: true, user: null });
+    const qc1 = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc1}>
+        <PostFeed source={{ mode: "listing", listing: "Popular" }} />
+      </QueryClientProvider>
+    );
+
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(String(fetchMock.mock.calls[0]?.[0])).toContain("nsfw=0");
+
+    cleanup();
+    fetchMock.mockClear();
+
+    useAuthStore.setState({
+      initialized: true,
+      user: {
+        id: 1,
+        username: "tester",
+        handle: "tester",
+        displayName: "Tester",
+        instanceHost: "lemmy.world",
+        fullHandle: "tester@lemmy.world",
+        showNsfw: true,
+      },
+    });
+    const qc2 = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc2}>
+        <PostFeed source={{ mode: "listing", listing: "Popular" }} />
+      </QueryClientProvider>
+    );
+
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(String(fetchMock.mock.calls[0]?.[0])).toContain("nsfw=1");
   });
 });

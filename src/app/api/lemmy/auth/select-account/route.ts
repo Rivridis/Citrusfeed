@@ -30,6 +30,7 @@ export async function POST(request: NextRequest) {
       username: siteData.user.username,
       userId: siteData.user.id,
       avatar: siteData.user.avatar,
+      showNsfw: Boolean(siteData.user.showNsfw),
     });
 
     return NextResponse.json(siteData);
