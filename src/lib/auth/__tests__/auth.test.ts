@@ -14,7 +14,7 @@ import {
   registerOnInstance,
   uploadImageToInstance,
 } from "@/lib/lemmy/auth-api";
-import { getFeedPosts, getPostDetail, getUserProfile } from "@/lib/lemmy/client";
+import { getFeedPosts, getPostDetail, getUserProfile, searchAll } from "@/lib/lemmy/client";
 import { updateCommentVoteInTree } from "@/lib/lemmy/query-cache";
 import {
   parseLemmyResponseBody,
@@ -715,6 +715,85 @@ describe("Signup rotation and login parsing", () => {
     );
     expect(updatedTree[0]?.score).toBe(6);
     expect(updatedTree[0]?.myVote).toBe(1);
+
+    vi.unstubAllGlobals();
+  });
+
+  it("queries TopAll, Active, and New in searchAll and keeps all unique related communities", async () => {
+    const makeComm = (
+      id: number,
+      name: string,
+      subscribers: number,
+      activeMonth: number
+    ) => ({
+      community: {
+        id,
+        name,
+        title: name,
+        nsfw: false,
+        removed: false,
+        deleted: false,
+        actor_id: `https://lemmy.world/c/${name}`,
+      },
+      counts: {
+        community_id: id,
+        subscribers,
+        posts: 5,
+        comments: 1,
+        users_active_week: activeMonth > 0 ? 5 : 0,
+        users_active_month: activeMonth,
+        users_active_half_year: activeMonth,
+      },
+    });
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("sort=TopAll")) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            communities: [makeComm(1, "music", 5000, 120)],
+          }),
+        } as Response;
+      }
+      if (url.includes("sort=Active")) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            communities: [makeComm(2, "indiemusic", 400, 25)],
+          }),
+        } as Response;
+      }
+      if (url.includes("sort=New")) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            communities: [makeComm(3, "ambientmusic", 15, 0)],
+          }),
+        } as Response;
+      }
+      throw new Error(`Unexpected URL: ${url}`);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const res = await searchAll({
+      query: "music",
+      mode: "communities",
+      includeNsfw: false,
+    });
+
+    const calledUrls = fetchMock.mock.calls.map(([u]) => String(u));
+    expect(calledUrls.some((u) => u.includes("sort=TopAll"))).toBe(true);
+    expect(calledUrls.some((u) => u.includes("sort=Active"))).toBe(true);
+    expect(calledUrls.some((u) => u.includes("sort=New"))).toBe(true);
+    expect(res.communities.map((c) => c.name)).toEqual([
+      "music",
+      "indiemusic",
+      "ambientmusic",
+    ]);
 
     vi.unstubAllGlobals();
   });

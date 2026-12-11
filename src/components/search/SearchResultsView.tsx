@@ -18,7 +18,6 @@ import {
 import type {
   CleanCommunity,
   FeedPost,
-  FeedSort,
   SearchData,
 } from "@/lib/lemmy/types";
 import { cn } from "@/lib/utils";
@@ -65,7 +64,6 @@ export function SearchResultsView({
   );
   const [input, setInput] = useState(initialQuery);
   const [tab, setTab] = useState<"posts" | "communities">("posts");
-  const [sort, setSort] = useState<FeedSort>("Hot");
   const [updatingNsfw, setUpdatingNsfw] = useState(false);
 
   const includeNsfw = initialized
@@ -79,7 +77,6 @@ export function SearchResultsView({
       "search",
       "communities",
       trimmedQuery,
-      sort,
       user?.fullHandle ?? "anon",
       includeNsfw,
     ],
@@ -87,7 +84,6 @@ export function SearchResultsView({
     initialData:
       trimmedQuery &&
       initialCommunities &&
-      sort === "Hot" &&
       Boolean(user) === initialAuthenticated &&
       includeNsfw === initialIncludeNsfw
         ? initialCommunities
@@ -98,7 +94,7 @@ export function SearchResultsView({
       const res = await fetch(
         `/api/lemmy/search?q=${encodeURIComponent(
           trimmedQuery
-        )}&mode=communities&sort=${sort}&nsfw=${nsfwFlag}`
+        )}&mode=communities&nsfw=${nsfwFlag}`
       );
       if (!res.ok) throw new Error("Community search failed");
       const json = (await res.json()) as SearchData;
@@ -111,7 +107,6 @@ export function SearchResultsView({
       "search",
       "posts",
       trimmedQuery,
-      sort,
       user?.fullHandle ?? "anon",
       includeNsfw,
     ],
@@ -122,7 +117,7 @@ export function SearchResultsView({
       const res = await fetch(
         `/api/lemmy/search?q=${encodeURIComponent(
           trimmedQuery
-        )}&mode=posts&sort=${sort}&nsfw=${nsfwFlag}`
+        )}&mode=posts&nsfw=${nsfwFlag}`
       );
       if (!res.ok) throw new Error("Post search failed");
       const json = (await res.json()) as SearchData;
@@ -292,17 +287,6 @@ export function SearchResultsView({
             </div>
 
             <div className="flex items-center gap-2">
-              <select
-                aria-label="Sort search results"
-                value={sort}
-                onChange={(e) => setSort(e.target.value as FeedSort)}
-                className="h-8 px-2.5 rounded-full bg-[var(--bg-subtle)] text-xs font-semibold text-[var(--text-primary)] border border-[var(--border-subtle)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)] cursor-pointer"
-              >
-                <option value="Hot">Active</option>
-                <option value="Top">Top (Month)</option>
-                <option value="New">New</option>
-              </select>
-
               <button
                 type="button"
                 disabled={updatingNsfw}

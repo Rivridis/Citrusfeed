@@ -11,7 +11,6 @@ import {
   extractHost,
   formatAuthorHandle,
   formatCommunityHandle,
-  isExplicitlyDormant,
   normalizeCommunity,
   normalizePost,
   normalizeSingleComment,
@@ -793,7 +792,7 @@ export async function searchAll(options: {
   const wantCommunities = mode === "all" || mode === "communities";
   const wantPosts = mode === "all" || mode === "posts";
 
-  // Run fast community searches (TopAll + Active) and direct lookup independently of slow post search
+  // Run community searches across TopAll, Active, and New so all related communities are surfaced
   const topCommunitiesPromise = wantCommunities
     ? fetchWithAuthOrGateway<RawSearchResponse>(
         "search",
@@ -803,7 +802,7 @@ export async function searchAll(options: {
           sort: "TopAll",
           show_nsfw: includeNsfw ? "true" : "false",
           page: options.page ?? 1,
-          limit: 25,
+          limit: 50,
         },
         options.auth,
         45,
@@ -817,10 +816,27 @@ export async function searchAll(options: {
         {
           q: searchKeyword,
           type_: "Communities",
-          sort: lemmySort === "New" ? "New" : "Active",
+          sort: "Active",
           show_nsfw: includeNsfw ? "true" : "false",
           page: options.page ?? 1,
-          limit: 25,
+          limit: 50,
+        },
+        options.auth,
+        45,
+        8_000
+      )
+    : Promise.resolve({ communities: [] } as RawSearchResponse);
+
+  const newCommunitiesPromise = wantCommunities
+    ? fetchWithAuthOrGateway<RawSearchResponse>(
+        "search",
+        {
+          q: searchKeyword,
+          type_: "Communities",
+          sort: "New",
+          show_nsfw: includeNsfw ? "true" : "false",
+          page: options.page ?? 1,
+          limit: 50,
         },
         options.auth,
         45,
@@ -870,12 +886,14 @@ export async function searchAll(options: {
   const [
     topCommRes,
     activeCommRes,
+    newCommRes,
     directCommunityRes,
     postsSearchRes,
     directPostsRes,
   ] = await Promise.allSettled([
     topCommunitiesPromise,
     activeCommunitiesPromise,
+    newCommunitiesPromise,
     directCommunityPromise,
     postsSearchPromise,
     directPostsPromise,
@@ -904,6 +922,9 @@ export async function searchAll(options: {
       ...(activeCommRes.status === "fulfilled"
         ? activeCommRes.value.communities ?? []
         : []),
+      ...(newCommRes.status === "fulfilled"
+        ? newCommRes.value.communities ?? []
+        : []),
     ];
 
     const normalizedCommunities = rawCommunities
@@ -916,17 +937,11 @@ export async function searchAll(options: {
       })
       .map(normalizeCommunity);
 
-    // Keep active communities and allow an exact-name match if no active twin exists
+    // Keep all unique related communities while preferring active instances over dormant duplicates
     const dedupedAll = dedupeCommunitiesByName(normalizedCommunities);
-    const cleanKeywordLower = searchKeyword.toLowerCase();
-    const filteredCommunities = dedupedAll.filter(
-      (c) =>
-        !isExplicitlyDormant(c) ||
-        c.name.toLowerCase() === cleanKeywordLower
-    );
 
     const dedupedRest = rankSearchCommunities(
-      filteredCommunities.filter(
+      dedupedAll.filter(
         (c) =>
           !directCommunity ||
           c.name.toLowerCase() !== directCommunity.name.toLowerCase()

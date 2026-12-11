@@ -29,6 +29,7 @@ import {
 } from "@/components/layout/TopLoadingRibbon";
 import { CreatePostView } from "@/components/post/CreatePostView";
 import { ProfileView } from "@/components/profile/ProfileView";
+import { SearchResultsView } from "@/components/search/SearchResultsView";
 import type { CommentNode, FeedPost, UserProfileData } from "@/lib/lemmy/types";
 import { useAuthStore } from "@/stores/auth";
 import { usePreferencesStore } from "@/stores/preferences";
@@ -1542,5 +1543,71 @@ describe("CreatePostView & ProfileView", () => {
       "aria-pressed",
       "true"
     );
+  });
+
+  it("renders SearchResultsView without the Active/Top/New sort selector and shows all related communities", async () => {
+    useAuthStore.setState({ initialized: true, user: null });
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("mode=communities")) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            communities: [
+              {
+                id: 1,
+                slug: "music",
+                handle: "c/music",
+                name: "music",
+                title: "Music",
+                nsfw: false,
+                subscribers: 5000,
+                postsCount: 200,
+                sourceAddress: "!music@lemmy.world",
+              },
+              {
+                id: 2,
+                slug: "ambientmusic",
+                handle: "c/ambientmusic",
+                name: "ambientmusic",
+                title: "Ambient Music",
+                nsfw: false,
+                subscribers: 15,
+                postsCount: 4,
+                sourceAddress: "!ambientmusic@lemmy.world",
+              },
+            ],
+          }),
+        } as Response;
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ posts: [] }),
+      } as Response;
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const qc = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+
+    render(
+      <QueryClientProvider client={qc}>
+        <SearchResultsView initialQuery="music" />
+      </QueryClientProvider>
+    );
+
+    expect(
+      screen.queryByRole("combobox", { name: /Sort search results/i })
+    ).not.toBeInTheDocument();
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: /Communities \(2\)/i })
+    );
+    expect(screen.getByText("c/music")).toBeInTheDocument();
+    expect(screen.getByText("c/ambientmusic")).toBeInTheDocument();
   });
 });
