@@ -1610,4 +1610,29 @@ describe("CreatePostView & ProfileView", () => {
     expect(screen.getByText("c/music")).toBeInTheDocument();
     expect(screen.getByText("c/ambientmusic")).toBeInTheDocument();
   });
+
+  it("opens in-app and Lemmy links inside Citrusfeed while keeping third-party links external", () => {
+    render(
+      <MarkdownContent
+        content={
+          "Check [community](https://lemmy.world/c/games), [post](https://sh.itjust.works/post/55), and [external](https://example.com/news)"
+        }
+      />
+    );
+
+    const communityLink = screen.getByRole("link", { name: "community" });
+    expect(communityLink).toHaveAttribute("href", "/c/games");
+    expect(communityLink).not.toHaveAttribute("target", "_blank");
+
+    const postLink = screen.getByRole("link", { name: "post" });
+    expect(postLink).toHaveAttribute(
+      "href",
+      "/open?url=https%3A%2F%2Fsh.itjust.works%2Fpost%2F55"
+    );
+    expect(postLink).not.toHaveAttribute("target", "_blank");
+
+    const externalLink = screen.getByRole("link", { name: "external" });
+    expect(externalLink).toHaveAttribute("href", "https://example.com/news");
+    expect(externalLink).toHaveAttribute("target", "_blank");
+  });
 });

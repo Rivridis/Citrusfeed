@@ -1,8 +1,10 @@
 "use client";
 
+import Link from "next/link";
 import ReactMarkdown from "react-markdown";
 import rehypeSanitize from "rehype-sanitize";
 import remarkGfm from "remark-gfm";
+import { resolveInAppHref } from "@/lib/lemmy/normalizers";
 import { cn } from "@/lib/utils";
 
 interface SpoilerSegment {
@@ -52,17 +54,32 @@ function MarkdownBlock({
       remarkPlugins={[remarkGfm]}
       rehypePlugins={[rehypeSanitize]}
       components={{
-        a: ({ href, children }) => (
-          <a
-            href={href}
-            target="_blank"
-            rel="noopener noreferrer nofollow"
-            className="text-[var(--accent)] hover:underline break-all"
-            onClick={(e) => e.stopPropagation()}
-          >
-            {children}
-          </a>
-        ),
+        a: ({ href, children }) => {
+          const inAppHref = resolveInAppHref(href);
+          if (inAppHref) {
+            return (
+              <Link
+                href={inAppHref}
+                prefetch={false}
+                className="text-[var(--accent)] hover:underline break-all"
+                onClick={(e) => e.stopPropagation()}
+              >
+                {children}
+              </Link>
+            );
+          }
+          return (
+            <a
+              href={href}
+              target="_blank"
+              rel="noopener noreferrer nofollow"
+              className="text-[var(--accent)] hover:underline break-all"
+              onClick={(e) => e.stopPropagation()}
+            >
+              {children}
+            </a>
+          );
+        },
         p: ({ children }) => <p className="mb-2.5 last:mb-0">{children}</p>,
         ul: ({ children }) => (
           <ul className="list-disc pl-5 mb-2.5 space-y-1">{children}</ul>

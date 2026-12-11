@@ -157,7 +157,7 @@ export function CommentItem({
 
   if (collapsed) {
     return (
-      <div className="py-1.5">
+      <div id={`comment-${comment.id}`} className="py-1.5 scroll-mt-16">
         <button
           type="button"
           onClick={() => setCollapsed(false)}
@@ -190,7 +190,7 @@ export function CommentItem({
   const shouldCapDepth = depth >= 6 && !expandDeep && comment.children.length > 0;
 
   return (
-    <div className="pt-2">
+    <div id={`comment-${comment.id}`} className="pt-2 scroll-mt-16">
       {/* Author Header */}
       <div className="flex items-center flex-wrap gap-1.5 text-xs">
         <button

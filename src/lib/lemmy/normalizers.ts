@@ -1,6 +1,8 @@
+import { SIGNUP_INSTANCES } from "@/config/instances";
 import {
   findCuratedByLemmyName,
   findCuratedBySlug,
+  TOPIC_CATEGORIES,
 } from "@/config/topics";
 import type {
   CleanCommunity,
@@ -554,4 +556,173 @@ export function rankSearchCommunities(
   };
 
   return [...communities].sort((a, b) => scoreOf(b) - scoreOf(a));
+}
+
+const KNOWN_LEMMY_HOSTS = new Set<string>([
+  ...SIGNUP_INSTANCES.map((i) => i.host.toLowerCase()),
+  ...TOPIC_CATEGORIES.flatMap((t) =>
+    t.communities
+      .map((c) => c.lemmyName.split("@")[1]?.toLowerCase())
+      .filter((h): h is string => Boolean(h))
+  ),
+  "lemmy.world",
+  "lemmy.ml",
+  "lemmy.zip",
+  "lemmy.ca",
+  "lemmy.one",
+  "lemmy.dbzer0.com",
+  "lemmy.blahaj.zone",
+  "sh.itjust.works",
+  "programming.dev",
+  "beehaw.org",
+  "sopuli.xyz",
+  "discuss.tchncs.de",
+  "lemm.ee",
+  "reddthat.com",
+  "aussie.zone",
+  "mander.xyz",
+  "infosec.pub",
+  "startrek.website",
+  "midwest.social",
+  "slrpnk.net",
+  "dubvee.org",
+  "toast.ooo",
+  "hexbear.net",
+  "fedia.io",
+  "feddit.org",
+  "feddit.uk",
+  "feddit.de",
+  "feddit.nl",
+  "piefed.social",
+]);
+
+const INTERNAL_APP_PREFIXES = [
+  "/c/",
+  "/post/",
+  "/u/",
+  "/t/",
+  "/explore",
+  "/popular",
+  "/all",
+  "/search",
+  "/submit",
+  "/profile",
+  "/about",
+  "/communities",
+  "/open",
+];
+
+function isLikelyLemmyHost(host: string): boolean {
+  const clean = host.toLowerCase();
+  if (KNOWN_LEMMY_HOSTS.has(clean)) return true;
+  return /^(?:lemmy|feddit|piefed|kbin|mbin)\./i.test(clean);
+}
+
+/**
+ * Classifies a Markdown or post link as an internal Citrusfeed route when it points
+ * to a Citrusfeed path or a federated Lemmy community/user/post/comment URL.
+ * Returns `null` for third-party external websites so they open in a new tab as normal.
+ */
+export function resolveInAppHref(
+  rawHref?: string,
+  extraLemmyHosts?: string[]
+): string | null {
+  const href = rawHref?.trim();
+  if (!href || href.startsWith("#")) return null;
+
+  if (href.startsWith("/") && !href.startsWith("//")) {
+    const commentMatch = href.match(/^\/comment\/(\d+)(?:[/?#].*)?$/i);
+    if (commentMatch) {
+      return `/open?url=${encodeURIComponent(
+        `https://lemmy.world/comment/${commentMatch[1]}`
+      )}`;
+    }
+    if (INTERNAL_APP_PREFIXES.some((prefix) => href.startsWith(prefix))) {
+      return href;
+    }
+    return null;
+  }
+
+  let parsed: URL;
+  try {
+    parsed = new URL(href);
+  } catch {
+    return null;
+  }
+
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    return null;
+  }
+
+  const host = parsed.hostname.toLowerCase();
+  const extraMatch = extraLemmyHosts?.some(
+    (h) => h && h.toLowerCase() === host
+  );
+  const path = parsed.pathname;
+
+  // Match /c/name@host or /u/name@host on any public Lemmy-compatible instance
+  const fedCommMatch = path.match(
+    /^\/c\/([A-Za-z0-9_]+)@([a-z0-9.-]+\.[a-z]{2,})(?:\/.*)?$/i
+  );
+  if (fedCommMatch) {
+    const slug = toCommunitySlug({
+      name: fedCommMatch[1],
+      actor_id: `https://${fedCommMatch[2].toLowerCase()}/c/${fedCommMatch[1]}`,
+    });
+    return `/c/${slug}`;
+  }
+
+  const fedUserMatch = path.match(
+    /^\/u\/([A-Za-z0-9_]+)@([a-z0-9.-]+\.[a-z]{2,})(?:\/.*)?$/i
+  );
+  if (fedUserMatch) {
+    const slug = toUserSlug({
+      handle: fedUserMatch[1],
+      actorId: `https://${fedUserMatch[2].toLowerCase()}/u/${fedUserMatch[1]}`,
+    });
+    return `/u/${slug}`;
+  }
+
+  if (!isLikelyLemmyHost(host) && !extraMatch) {
+    return null;
+  }
+
+  const commMatch = path.match(/^\/c\/([A-Za-z0-9_]+)(?:\/.*)?$/i);
+  if (commMatch) {
+    const slug = toCommunitySlug({
+      name: commMatch[1],
+      actor_id: `https://${host}/c/${commMatch[1]}`,
+    });
+    return `/c/${slug}`;
+  }
+
+  const userMatch = path.match(/^\/u\/([A-Za-z0-9_]+)(?:\/.*)?$/i);
+  if (userMatch) {
+    const slug = toUserSlug({
+      handle: userMatch[1],
+      actorId: `https://${host}/u/${userMatch[1]}`,
+    });
+    return `/u/${slug}`;
+  }
+
+  const postMatch = path.match(/^\/post\/(\d+)(?:\/(\d+))?(?:\/.*)?$/i);
+  if (postMatch) {
+    if (postMatch[2]) {
+      return `/open?url=${encodeURIComponent(
+        `https://${host}/comment/${postMatch[2]}`
+      )}`;
+    }
+    return `/open?url=${encodeURIComponent(
+      `https://${host}/post/${postMatch[1]}`
+    )}`;
+  }
+
+  const commentMatch = path.match(/^\/comment\/(\d+)(?:\/.*)?$/i);
+  if (commentMatch) {
+    return `/open?url=${encodeURIComponent(
+      `https://${host}/comment/${commentMatch[1]}`
+    )}`;
+  }
+
+  return null;
 }

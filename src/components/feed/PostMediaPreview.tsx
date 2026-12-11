@@ -9,9 +9,11 @@ import {
   Play,
   X,
 } from "lucide-react";
+import Link from "next/link";
 import { useState } from "react";
 import { MarkdownContent } from "@/components/common/MarkdownContent";
 import { useHydrated } from "@/hooks/useHydrated";
+import { resolveInAppHref } from "@/lib/lemmy/normalizers";
 import type { FeedPost } from "@/lib/lemmy/types";
 import { cn } from "@/lib/utils";
 import { usePreferencesStore } from "@/stores/preferences";
@@ -280,14 +282,15 @@ export function PostMediaPreview({
     );
   }
 
-  // External link preview
-  const linkCard = (
-    <a
-      href={media.externalUrl}
-      target="_blank"
-      rel="noopener noreferrer nofollow"
-      className="mt-2 flex items-stretch justify-between gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/60 hover:bg-[var(--bg-subtle)] overflow-hidden transition-colors group"
-    >
+  // External link preview (or in-app Lemmy link preview)
+  const inAppLinkHref = resolveInAppHref(
+    media.externalUrl,
+    post.sourceHost ? [post.sourceHost] : undefined
+  );
+  const linkCardClassName =
+    "mt-2 flex items-stretch justify-between gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/60 hover:bg-[var(--bg-subtle)] overflow-hidden transition-colors group";
+  const linkCardInner = (
+    <>
       <div className="flex-1 min-w-0 p-3 flex flex-col justify-center gap-1">
         <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--text-secondary)]">
           <ExternalLink className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
@@ -316,6 +319,26 @@ export function PostMediaPreview({
           <Globe className="h-5 w-5" />
         </div>
       )}
+    </>
+  );
+
+  const linkCard = inAppLinkHref ? (
+    <Link
+      href={inAppLinkHref}
+      prefetch={false}
+      onClick={(e) => e.stopPropagation()}
+      className={linkCardClassName}
+    >
+      {linkCardInner}
+    </Link>
+  ) : (
+    <a
+      href={media.externalUrl}
+      target="_blank"
+      rel="noopener noreferrer nofollow"
+      className={linkCardClassName}
+    >
+      {linkCardInner}
     </a>
   );
 

@@ -20,6 +20,7 @@ import {
   resolveUserParam,
   stripDomain,
   toCommunitySlug,
+  toUserSlug,
 } from "./normalizers";
 import type {
   CleanCommunity,
@@ -1128,4 +1129,88 @@ export async function getUserProfile(options: {
     posts,
     comments,
   };
+}
+
+interface RawResolveObjectResponse {
+  post?: { post?: { id: number } };
+  comment?: { comment?: { id: number; post_id: number } };
+  community?: { community?: { name: string; actor_id: string } };
+  person?: { person?: { name: string; actor_id: string } };
+}
+
+export async function resolveExternalLemmyUrl(
+  targetUrl: string,
+  auth?: { jwt: string; instanceHost: string }
+): Promise<string | null> {
+  let parsed: URL;
+  try {
+    parsed = new URL(targetUrl.trim());
+  } catch {
+    return null;
+  }
+
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    return null;
+  }
+  const host = parsed.hostname.toLowerCase();
+  if (!isAllowedInstanceHost(host)) {
+    return null;
+  }
+
+  const canonicalUrl = `${parsed.origin}${parsed.pathname}`;
+
+  try {
+    const resolved = await fetchWithAuthOrGateway<RawResolveObjectResponse>(
+      "resolve_object",
+      { q: canonicalUrl },
+      auth,
+      0,
+      8_000
+    );
+
+    if (resolved.comment?.comment?.post_id) {
+      return `/post/${resolved.comment.comment.post_id}#comment-${resolved.comment.comment.id}`;
+    }
+    if (resolved.post?.post?.id) {
+      return `/post/${resolved.post.post.id}`;
+    }
+    if (resolved.community?.community) {
+      return `/c/${toCommunitySlug(resolved.community.community)}`;
+    }
+    if (resolved.person?.person) {
+      return `/u/${toUserSlug({
+        handle: resolved.person.person.name,
+        actorId: resolved.person.person.actor_id,
+      })}`;
+    }
+  } catch {
+    // Fall back to deterministic URL mapping below if resolve_object fails
+  }
+
+  if (host === "lemmy.world") {
+    const postMatch = parsed.pathname.match(/^\/post\/(\d+)(?:\/(\d+))?/i);
+    if (postMatch) {
+      return postMatch[2]
+        ? `/post/${postMatch[1]}#comment-${postMatch[2]}`
+        : `/post/${postMatch[1]}`;
+    }
+  }
+
+  const commMatch = parsed.pathname.match(/^\/c\/([A-Za-z0-9_]+)/i);
+  if (commMatch) {
+    return `/c/${toCommunitySlug({
+      name: commMatch[1],
+      actor_id: `https://${host}/c/${commMatch[1]}`,
+    })}`;
+  }
+
+  const userMatch = parsed.pathname.match(/^\/u\/([A-Za-z0-9_]+)/i);
+  if (userMatch) {
+    return `/u/${toUserSlug({
+      handle: userMatch[1],
+      actorId: `https://${host}/u/${userMatch[1]}`,
+    })}`;
+  }
+
+  return null;
 }

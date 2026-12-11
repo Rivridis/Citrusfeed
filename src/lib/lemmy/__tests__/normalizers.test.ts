@@ -12,6 +12,7 @@ import {
   parseCommunitySearchQuery,
   rankSearchCommunities,
   resolveCommunityParam,
+  resolveInAppHref,
   stripDomain,
   toCommunitySlug,
 } from "../normalizers";
@@ -397,5 +398,28 @@ describe("voting and comment normalization", () => {
     expect(single.sourceHost).toBe("lemmy.zip");
     expect(single.depth).toBe(1);
     expect(single.author.actorId).toBe("https://lemmy.zip/u/alex");
+  });
+});
+
+describe("resolveInAppHref", () => {
+  it("resolves Citrusfeed paths and federated Lemmy links to internal routes while leaving third-party sites external", () => {
+    expect(resolveInAppHref("/c/gaming")).toBe("/c/gaming");
+    expect(resolveInAppHref("/post/123")).toBe("/post/123");
+    expect(resolveInAppHref("https://lemmy.world/c/games")).toBe("/c/games");
+    expect(resolveInAppHref("https://programming.dev/c/rust")).toBe(
+      "/c/rust~programming.dev"
+    );
+    expect(resolveInAppHref("https://lemmy.world/u/alex")).toBe("/u/alex");
+    expect(resolveInAppHref("https://sh.itjust.works/u/bob")).toBe(
+      "/u/bob~sh.itjust.works"
+    );
+    expect(resolveInAppHref("https://lemmy.world/post/999")).toBe(
+      "/open?url=https%3A%2F%2Flemmy.world%2Fpost%2F999"
+    );
+    expect(resolveInAppHref("https://programming.dev/comment/42")).toBe(
+      "/open?url=https%3A%2F%2Fprogramming.dev%2Fcomment%2F42"
+    );
+    expect(resolveInAppHref("https://chatgpt.com/c/abc-123")).toBeNull();
+    expect(resolveInAppHref("https://github.com/Rivridis/Citrusfeed")).toBeNull();
   });
 });
