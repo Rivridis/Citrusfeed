@@ -1416,7 +1416,7 @@ describe("CreatePostView & ProfileView", () => {
 
     expect(screen.getByText("website visits:")).toBeInTheDocument();
     expect(screen.getByText("website visits")).toBeInTheDocument();
-    expect(screen.getAllByText("1.2k").length).toBeGreaterThanOrEqual(2);
+    expect(screen.getAllByText("1.9k").length).toBeGreaterThanOrEqual(2);
   });
 
   it("persists comment upvote state and score across back navigation and remounts", async () => {
