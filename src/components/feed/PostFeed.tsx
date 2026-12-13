@@ -60,6 +60,11 @@ export function PostFeed({
     : initialHasSession && initialIncludeNsfw;
 
   const isDefaultView = sort === "Hot" && topPeriod === "TopDay";
+  const canUseInitialPage =
+    isDefaultView &&
+    Boolean(initialPage) &&
+    includeNsfw === initialIncludeNsfw &&
+    (!initialized || Boolean(user) === initialHasSession);
 
   const queryKey = [
     "feed",
@@ -72,6 +77,7 @@ export function PostFeed({
     sort,
     sort === "Top" ? topPeriod : "none",
     includeNsfw ? "nsfw" : "sfw",
+    user?.fullHandle ?? "anon",
   ];
 
   const {
@@ -86,18 +92,18 @@ export function PostFeed({
     queryKey,
     staleTime: 60 * 1000,
     initialPageParam: undefined as string | undefined,
-    initialData:
-      isDefaultView && initialPage && includeNsfw === initialIncludeNsfw
-        ? {
-            pages: [initialPage],
-            pageParams: [undefined],
-          }
-        : undefined,
+    initialData: canUseInitialPage
+      ? {
+          pages: [initialPage!],
+          pageParams: [undefined],
+        }
+      : undefined,
     queryFn: async ({ pageParam }) => {
       const params = new URLSearchParams({
         sort,
         nsfw: includeNsfw ? "1" : "0",
       });
+      if (user) params.set("auth", "1");
       if (sort === "Top") params.set("topPeriod", topPeriod);
       if (typeof pageParam === "string" && pageParam) {
         params.set("cursor", pageParam);

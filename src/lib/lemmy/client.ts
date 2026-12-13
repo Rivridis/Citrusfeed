@@ -385,8 +385,8 @@ export async function getPostDetail(options: {
         {
           post_id: targetPostId,
           sort: commentSort,
-          max_depth: 10,
-          limit: 300,
+          max_depth: 8,
+          limit: 150,
         },
         userAuth,
         0,
@@ -432,16 +432,16 @@ export async function getPostDetail(options: {
   }
 
   const [postRes, commentRes] = await Promise.all([
-    fetchLemmy<RawPostResponse>("post", { id: postId }, 0),
+    fetchLemmy<RawPostResponse>("post", { id: postId }, 30),
     fetchLemmy<RawCommentListResponse>(
       "comment/list",
       {
         post_id: postId,
         sort: commentSort,
-        max_depth: 10,
-        limit: 300,
+        max_depth: 8,
+        limit: 150,
       },
-      0
+      30
     ),
   ]);
 
@@ -525,8 +525,13 @@ export async function getOnboardingCommunities(
       );
       const minSubs = discovery.minSubs ?? 200;
 
-      // Query live active + top communities across all keywords for this topic in parallel
-      const searchPromises = discovery.keywords.map((kw) =>
+      // Keep upstream search fan-out bounded so Workers stay well within CPU limits
+      const keywordsToQuery =
+        targetTopics.length <= 3
+          ? discovery.keywords.slice(0, 2)
+          : discovery.keywords.slice(0, 1);
+
+      const searchPromises = keywordsToQuery.map((kw) =>
         fetchLemmy<RawSearchResponse>(
           "search",
           {
@@ -803,7 +808,7 @@ export async function searchAll(options: {
           sort: "TopAll",
           show_nsfw: includeNsfw ? "true" : "false",
           page: options.page ?? 1,
-          limit: 50,
+          limit: 20,
         },
         options.auth,
         45,
@@ -820,7 +825,7 @@ export async function searchAll(options: {
           sort: "Active",
           show_nsfw: includeNsfw ? "true" : "false",
           page: options.page ?? 1,
-          limit: 50,
+          limit: 20,
         },
         options.auth,
         45,
@@ -837,7 +842,7 @@ export async function searchAll(options: {
           sort: "New",
           show_nsfw: includeNsfw ? "true" : "false",
           page: options.page ?? 1,
-          limit: 50,
+          limit: 20,
         },
         options.auth,
         45,
@@ -859,7 +864,7 @@ export async function searchAll(options: {
           sort: lemmySort,
           show_nsfw: includeNsfw ? "true" : "false",
           page: options.page ?? 1,
-          limit: options.limit ?? 30,
+          limit: options.limit ?? 20,
         },
         options.auth,
         30,

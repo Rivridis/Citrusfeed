@@ -18,6 +18,11 @@ import type { FeedPost } from "@/lib/lemmy/types";
 import { cn } from "@/lib/utils";
 import { usePreferencesStore } from "@/stores/preferences";
 
+function truncatePreviewBody(body: string, maxChars = 600): string {
+  if (body.length <= maxChars) return body;
+  return `${body.slice(0, maxChars).trimEnd()}…`;
+}
+
 export function PostMediaPreview({
   post,
   expanded = false,
@@ -78,7 +83,7 @@ export function PostMediaPreview({
     }
     return wrapNsfw(
       <div className="mt-1.5 relative max-h-24 overflow-hidden text-sm text-[var(--text-secondary)]">
-        <MarkdownContent content={post.body} compact />
+        <MarkdownContent content={truncatePreviewBody(post.body)} compact />
         <div className="pointer-events-none absolute inset-x-0 bottom-0 h-8 bg-gradient-to-t from-[var(--bg-surface)] to-transparent" />
       </div>
     );
@@ -347,7 +352,7 @@ export function PostMediaPreview({
       {wrapNsfw(linkCard)}
       {!expanded && post.body && (
         <div className="mt-2 text-xs text-[var(--text-secondary)] line-clamp-2">
-          <MarkdownContent content={post.body} compact />
+          <MarkdownContent content={truncatePreviewBody(post.body, 320)} compact />
         </div>
       )}
       {expanded && post.body && (

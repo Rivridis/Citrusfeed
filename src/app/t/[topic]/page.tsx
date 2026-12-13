@@ -6,12 +6,11 @@ import { TopicIcon } from "@/components/common/TopicIcon";
 import { PostFeed } from "@/components/feed/PostFeed";
 import { AppShell } from "@/components/layout/AppShell";
 import { findTopicBySlug } from "@/config/topics";
-import { getSession } from "@/lib/auth/session";
-import { getTopicFeed } from "@/lib/lemmy/client";
+import { getTopicFeed, raceWithTimeout } from "@/lib/lemmy/client";
 import type { FeedPage } from "@/lib/lemmy/types";
 import { cn } from "@/lib/utils";
 
-export const dynamic = "force-dynamic";
+export const revalidate = 60;
 
 export async function generateMetadata({
   params,
@@ -35,20 +34,15 @@ export default async function TopicFeedPage({
   if (!topic) notFound();
 
   let initialPage: FeedPage | undefined;
-  let includeNsfw = false;
-  let hasSession = false;
   try {
-    const session = await getSession();
-    hasSession = Boolean(session);
-    includeNsfw = Boolean(session?.showNsfw);
-    initialPage = await getTopicFeed({
-      topicSlug: topic.slug,
-      sort: "Hot",
-      includeNsfw,
-      auth: session
-        ? { jwt: session.jwt, instanceHost: session.instanceHost }
-        : undefined,
-    });
+    initialPage = await raceWithTimeout(
+      getTopicFeed({
+        topicSlug: topic.slug,
+        sort: "Hot",
+        includeNsfw: false,
+      }),
+      800
+    );
   } catch {
     initialPage = undefined;
   }
@@ -142,8 +136,8 @@ export default async function TopicFeedPage({
       <PostFeed
         source={{ mode: "topic", topicSlug: topic.slug }}
         initialPage={initialPage}
-        initialIncludeNsfw={includeNsfw}
-        initialHasSession={hasSession}
+        initialIncludeNsfw={false}
+        initialHasSession={false}
       />
     </AppShell>
   );

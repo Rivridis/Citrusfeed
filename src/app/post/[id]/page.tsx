@@ -1,12 +1,16 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { cache } from "react";
 import { CommunityInfoPanel } from "@/components/community/CommunityInfoPanel";
 import { AppShell } from "@/components/layout/AppShell";
 import { PostThreadView } from "@/components/post/PostThreadView";
-import { getSession } from "@/lib/auth/session";
 import { getPostDetail } from "@/lib/lemmy/client";
 
-export const dynamic = "force-dynamic";
+export const revalidate = 60;
+
+const getCachedPostDetail = cache(async (postId: number) =>
+  getPostDetail({ postId })
+);
 
 export async function generateMetadata({
   params,
@@ -19,7 +23,7 @@ export async function generateMetadata({
     return { title: "Post not found" };
   }
   try {
-    const detail = await getPostDetail({ postId });
+    const detail = await getCachedPostDetail(postId);
     return {
       title: detail.post.title,
       description: `${detail.post.community.handle} · ${detail.post.commentsCount} comments`,
@@ -50,16 +54,8 @@ export default async function PostDetailPage({
   }
 
   let data: Awaited<ReturnType<typeof getPostDetail>> | null = null;
-  let hasSession = false;
   try {
-    const session = await getSession();
-    hasSession = Boolean(session);
-    data = await getPostDetail({
-      postId,
-      auth: session
-        ? { jwt: session.jwt, instanceHost: session.instanceHost }
-        : undefined,
-    });
+    data = await getCachedPostDetail(postId);
   } catch {
     data = null;
   }
@@ -90,7 +86,7 @@ export default async function PostDetailPage({
         <CommunityInfoPanel community={data.community} showVisitButton />
       }
     >
-      <PostThreadView data={data} initialHasSession={hasSession} />
+      <PostThreadView data={data} initialHasSession={false} />
     </AppShell>
   );
 }

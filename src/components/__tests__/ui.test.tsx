@@ -1635,4 +1635,31 @@ describe("CreatePostView & ProfileView", () => {
     expect(externalLink).toHaveAttribute("href", "https://example.com/news");
     expect(externalLink).toHaveAttribute("target", "_blank");
   });
+
+  it("renders GFM tables, code blocks, strikethrough, and blocks unsafe javascript: links", () => {
+    render(
+      <MarkdownContent
+        content={[
+          "# Heading One",
+          "",
+          "~~old~~ **new** `inline`",
+          "",
+          "[bad](javascript:alert(1))",
+          "",
+          "| Col A | Col B |",
+          "| --- | --- |",
+          "| val1 | val2 |",
+        ].join("\n")}
+      />
+    );
+
+    expect(screen.getByText("Heading One")).toBeInTheDocument();
+    expect(screen.getByText("old", { selector: "del" })).toBeInTheDocument();
+    expect(screen.getByText("new", { selector: "strong" })).toBeInTheDocument();
+    expect(screen.getByText("inline", { selector: "code" })).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "bad" })).not.toBeInTheDocument();
+    expect(screen.getByText("bad")).toBeInTheDocument();
+    expect(screen.getByText("Col A", { selector: "th" })).toBeInTheDocument();
+    expect(screen.getByText("val2", { selector: "td" })).toBeInTheDocument();
+  });
 });

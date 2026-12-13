@@ -66,6 +66,8 @@ function updateCommentInTree(
   });
 }
 
+const INITIAL_VISIBLE_ROOTS = 20;
+
 export function CommentSection({
   postId,
   postApId,
@@ -92,6 +94,7 @@ export function CommentSection({
   );
   const [sort, setSort] = useState<CommentSort>("Top");
   const [extraCount, setExtraCount] = useState(0);
+  const [visibleRoots, setVisibleRoots] = useState(INITIAL_VISIBLE_ROOTS);
 
   const queryKey = ["post-comments", postId, sort, user?.fullHandle ?? "anon"];
   const canUseInitialComments =
@@ -106,7 +109,10 @@ export function CommentSection({
     initialData: canUseInitialComments ? initialComments : undefined,
     queryFn: async () => {
       const fetchStartedAt = Date.now();
-      const res = await fetch(`/api/lemmy/post?id=${postId}&sort=${sort}`);
+      const authParam = user ? "&auth=1" : "";
+      const res = await fetch(
+        `/api/lemmy/post?id=${postId}&sort=${sort}${authParam}`
+      );
       if (!res.ok) throw new Error("Failed to sort comments");
       const json = (await res.json()) as PostDetailData;
       reconcileFetchedComments(json.comments, fetchStartedAt);
@@ -221,7 +227,7 @@ export function CommentSection({
         </div>
       ) : (
         <div className="mt-2 divide-y divide-[var(--border-subtle)]/50">
-          {list.map((comment) => (
+          {list.slice(0, visibleRoots).map((comment) => (
             <div key={comment.id} className="py-1.5">
               <CommentItem
                 comment={comment}
@@ -235,6 +241,18 @@ export function CommentSection({
               />
             </div>
           ))}
+          {list.length > visibleRoots && (
+            <div className="pt-3 flex justify-center">
+              <button
+                type="button"
+                onClick={() => setVisibleRoots((v) => v + 40)}
+                className="px-4 py-2 rounded-full bg-[var(--bg-subtle)] hover:bg-[var(--bg-hover)] text-xs font-semibold text-[var(--text-primary)] transition-colors cursor-pointer"
+              >
+                Show {Math.min(40, list.length - visibleRoots)} more comments (
+                {list.length - visibleRoots} remaining)
+              </button>
+            </div>
+          )}
         </div>
       )}
     </section>

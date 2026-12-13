@@ -12,7 +12,15 @@ export async function GET(request: NextRequest) {
       : undefined;
 
     const topics = await getOnboardingCommunities(topicSlugs);
-    return NextResponse.json({ topics });
+    return NextResponse.json(
+      { topics },
+      {
+        headers: {
+          "Cache-Control":
+            "public, s-maxage=600, stale-while-revalidate=3600",
+        },
+      }
+    );
   } catch {
     return NextResponse.json(
       { error: "Could not load community recommendations." },

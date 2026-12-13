@@ -2,12 +2,11 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { AppShell } from "@/components/layout/AppShell";
 import { ProfileView } from "@/components/profile/ProfileView";
-import { getSession } from "@/lib/auth/session";
 import { getUserProfile } from "@/lib/lemmy/client";
 import { resolveUserParam } from "@/lib/lemmy/normalizers";
 import type { UserProfileData } from "@/lib/lemmy/types";
 
-export const dynamic = "force-dynamic";
+export const revalidate = 60;
 
 export async function generateMetadata({
   params,
@@ -28,18 +27,13 @@ export default async function UserProfilePage({
 }) {
   const { slug } = await params;
   const { username } = resolveUserParam(slug);
-  const session = await getSession();
-  const includeNsfw = Boolean(session?.showNsfw);
 
   let initialProfile: UserProfileData | undefined;
   try {
     initialProfile = await getUserProfile({
       slug,
       sort: "New",
-      includeNsfw,
-      auth: session
-        ? { jwt: session.jwt, instanceHost: session.instanceHost }
-        : undefined,
+      includeNsfw: false,
     });
   } catch {
     initialProfile = undefined;
@@ -69,8 +63,8 @@ export default async function UserProfilePage({
       <ProfileView
         slug={slug}
         initialProfile={initialProfile}
-        initialIncludeNsfw={includeNsfw}
-        initialHasSession={Boolean(session)}
+        initialIncludeNsfw={false}
+        initialHasSession={false}
       />
     </AppShell>
   );

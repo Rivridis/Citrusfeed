@@ -77,21 +77,30 @@ export function ProfileView({
     ? Boolean(user?.showNsfw)
     : initialHasSession && initialIncludeNsfw;
 
-  const queryKey = ["profile", slug, sort, includeNsfw ? "nsfw" : "sfw"];
+  const queryKey = [
+    "profile",
+    slug,
+    sort,
+    includeNsfw ? "nsfw" : "sfw",
+    user?.fullHandle ?? "anon",
+  ];
+  const canUseInitialProfile =
+    sort === "New" &&
+    Boolean(initialProfile) &&
+    includeNsfw === initialIncludeNsfw &&
+    (!initialized || Boolean(user) === initialHasSession);
 
   const { data, isLoading, isFetching, error, refetch } =
     useQuery<UserProfileData>({
       queryKey,
       staleTime: 30 * 1000,
-      initialData:
-        sort === "New" && initialProfile && includeNsfw === initialIncludeNsfw
-          ? initialProfile
-          : undefined,
+      initialData: canUseInitialProfile ? initialProfile : undefined,
       queryFn: async () => {
+        const authParam = user ? "&auth=1" : "";
         const res = await fetch(
           `/api/lemmy/profile?slug=${encodeURIComponent(
             slug
-          )}&sort=${sort}&nsfw=${includeNsfw ? "1" : "0"}`
+          )}&sort=${sort}&nsfw=${includeNsfw ? "1" : "0"}${authParam}`
         );
         if (!res.ok) {
           throw new Error("Could not load profile.");

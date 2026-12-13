@@ -1,7 +1,9 @@
 import crypto from "node:crypto";
 import { cookies } from "next/headers";
+import { cache } from "react";
 
 export const SESSION_COOKIE_NAME = "citrusfeed_session";
+export const SESSION_HINT_COOKIE_NAME = "citrusfeed_has_session";
 export const ROTATION_COOKIE_NAME = "citrusfeed_signup_idx";
 
 export interface AuthSession {
@@ -16,11 +18,19 @@ export interface AuthSession {
 
 const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
 
+let cachedSecretValue: string | undefined;
+let cachedEncryptionKey: Buffer | undefined;
+
 function getEncryptionKey(): Buffer {
   const secret =
     process.env.SESSION_SECRET?.trim() ||
     "citrusfeed-dev-only-secret-do-not-use-in-production";
-  return crypto.createHash("sha256").update(secret).digest();
+  if (cachedEncryptionKey && cachedSecretValue === secret) {
+    return cachedEncryptionKey;
+  }
+  cachedSecretValue = secret;
+  cachedEncryptionKey = crypto.createHash("sha256").update(secret).digest();
+  return cachedEncryptionKey;
 }
 
 export function encryptSession(session: AuthSession): string {
@@ -56,7 +66,7 @@ export function decryptSession(token: string): AuthSession | null {
   }
 }
 
-export async function getSession(): Promise<AuthSession | null> {
+export const getSession = cache(async (): Promise<AuthSession | null> => {
   try {
     const cookieStore = await cookies();
     const token = cookieStore.get(SESSION_COOKIE_NAME)?.value;
@@ -65,7 +75,7 @@ export async function getSession(): Promise<AuthSession | null> {
   } catch {
     return null;
   }
-}
+});
 
 export async function setSessionCookie(
   data: Omit<AuthSession, "expiresAt">
@@ -75,12 +85,21 @@ export async function setSessionCookie(
     expiresAt: Date.now() + SESSION_TTL_MS,
   };
   const cookieStore = await cookies();
+  const maxAge = Math.floor(SESSION_TTL_MS / 1000);
+  const secure = process.env.NODE_ENV === "production";
   cookieStore.set(SESSION_COOKIE_NAME, encryptSession(session), {
     httpOnly: true,
     sameSite: "lax",
-    secure: process.env.NODE_ENV === "production",
+    secure,
     path: "/",
-    maxAge: Math.floor(SESSION_TTL_MS / 1000),
+    maxAge,
+  });
+  cookieStore.set(SESSION_HINT_COOKIE_NAME, "1", {
+    httpOnly: false,
+    sameSite: "lax",
+    secure,
+    path: "/",
+    maxAge,
   });
   return session;
 }
@@ -88,6 +107,7 @@ export async function setSessionCookie(
 export async function clearSessionCookie(): Promise<void> {
   const cookieStore = await cookies();
   cookieStore.delete(SESSION_COOKIE_NAME);
+  cookieStore.delete(SESSION_HINT_COOKIE_NAME);
 }
 
 interface PendingSelectionPayload {

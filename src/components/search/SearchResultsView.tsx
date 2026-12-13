@@ -71,6 +71,7 @@ export function SearchResultsView({
     : initialAuthenticated && initialIncludeNsfw;
   const trimmedQuery = initialQuery.trim();
   const nsfwFlag = includeNsfw ? "1" : "0";
+  const authFlag = user ? "&auth=1" : "";
 
   const communitiesQuery = useQuery<CleanCommunity[]>({
     queryKey: [
@@ -94,7 +95,7 @@ export function SearchResultsView({
       const res = await fetch(
         `/api/lemmy/search?q=${encodeURIComponent(
           trimmedQuery
-        )}&mode=communities&nsfw=${nsfwFlag}`
+        )}&mode=communities&nsfw=${nsfwFlag}${authFlag}`
       );
       if (!res.ok) throw new Error("Community search failed");
       const json = (await res.json()) as SearchData;
@@ -117,7 +118,7 @@ export function SearchResultsView({
       const res = await fetch(
         `/api/lemmy/search?q=${encodeURIComponent(
           trimmedQuery
-        )}&mode=posts&nsfw=${nsfwFlag}`
+        )}&mode=posts&nsfw=${nsfwFlag}${authFlag}`
       );
       if (!res.ok) throw new Error("Post search failed");
       const json = (await res.json()) as SearchData;

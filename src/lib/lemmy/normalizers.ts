@@ -20,7 +20,7 @@ const MARKDOWN_IMAGE_RE = /!\[[^\]]*\]\((https?:\/\/[^)\s]+)\)/g;
 
 /** Extracts hostname from an ActivityPub actor_id / ap_id URL safely */
 export function extractHost(url?: string): string {
-  if (!url) return "";
+  if (!url || !url.includes("://")) return "";
   try {
     return new URL(url).host;
   } catch {
@@ -196,7 +196,7 @@ function getYouTubeEmbedUrl(url: string): string | undefined {
 }
 
 function extractBodyImages(body?: string): string[] {
-  if (!body) return [];
+  if (!body || !body.includes("![")) return [];
   const matches: string[] = [];
   let match: RegExpExecArray | null;
   const re = new RegExp(MARKDOWN_IMAGE_RE);
@@ -210,7 +210,10 @@ function extractBodyImages(body?: string): string[] {
 
 function cleanCrosspostBody(body?: string): string | undefined {
   if (!body) return undefined;
-  const cleaned = body
+  const trimmed = body.trim();
+  if (!trimmed) return undefined;
+  if (!/cross-posted from:/i.test(trimmed)) return trimmed;
+  const cleaned = trimmed
     .replace(/^cross-posted from:\s*https?:\/\/\S+\s*/gim, "")
     .trim();
   return cleaned || undefined;

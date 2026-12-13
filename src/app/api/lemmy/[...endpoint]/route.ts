@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getSession } from "@/lib/auth/session";
+import { getSession, SESSION_COOKIE_NAME } from "@/lib/auth/session";
 import {
   getCommunityDetail,
   getFeedPosts,
@@ -51,6 +51,18 @@ function resolveIncludeNsfw(
   return Boolean(session.showNsfw);
 }
 
+function cacheHeaders(
+  isPrivate: boolean,
+  sMaxAge = 60,
+  swr = 180
+): Record<string, string> {
+  return {
+    "Cache-Control": isPrivate
+      ? "private, no-store"
+      : `public, s-maxage=${sMaxAge}, stale-while-revalidate=${swr}`,
+  };
+}
+
 export async function GET(
   request: NextRequest,
   context: { params: Promise<{ endpoint: string[] }> }
@@ -58,6 +70,8 @@ export async function GET(
   const { endpoint } = await context.params;
   const route = endpoint.join("/");
   const sp = request.nextUrl.searchParams;
+  const hasSessionCookie = request.cookies.has(SESSION_COOKIE_NAME);
+  const explicitAuthFlag = sp.get("auth") === "1";
 
   try {
     switch (route) {
@@ -69,7 +83,8 @@ export async function GET(
             : listingParam === "Subscribed"
               ? "Subscribed"
               : "Popular";
-        const session = await getSession();
+        const session = hasSessionCookie ? await getSession() : null;
+        const includeNsfw = resolveIncludeNsfw(session, sp);
         const data = await getFeedPosts({
           listing: listing === "Subscribed" && !session ? "Popular" : listing,
           sort: parseFeedSort(sp.get("sort")),
@@ -77,12 +92,19 @@ export async function GET(
           communitySlug: sp.get("community") ?? undefined,
           pageCursor: sp.get("cursor") ?? undefined,
           limit: Math.min(30, Number(sp.get("limit") ?? 20) || 20),
-          includeNsfw: resolveIncludeNsfw(session, sp),
+          includeNsfw,
           auth: session
             ? { jwt: session.jwt, instanceHost: session.instanceHost }
             : undefined,
         });
-        return NextResponse.json(data);
+        const isPrivate =
+          Boolean(session) ||
+          explicitAuthFlag ||
+          listing === "Subscribed" ||
+          includeNsfw;
+        return NextResponse.json(data, {
+          headers: cacheHeaders(isPrivate, 60, 180),
+        });
       }
 
       case "topic": {
@@ -93,18 +115,22 @@ export async function GET(
             { status: 400 }
           );
         }
-        const session = await getSession();
+        const session = hasSessionCookie ? await getSession() : null;
+        const includeNsfw = resolveIncludeNsfw(session, sp);
         const data = await getTopicFeed({
           topicSlug,
           sort: parseFeedSort(sp.get("sort")),
           topPeriod: parseTopPeriod(sp.get("topPeriod")),
           pageCursor: sp.get("cursor") ?? undefined,
-          includeNsfw: resolveIncludeNsfw(session, sp),
+          includeNsfw,
           auth: session
             ? { jwt: session.jwt, instanceHost: session.instanceHost }
             : undefined,
         });
-        return NextResponse.json(data);
+        const isPrivate = Boolean(session) || explicitAuthFlag || includeNsfw;
+        return NextResponse.json(data, {
+          headers: cacheHeaders(isPrivate, 60, 180),
+        });
       }
 
       case "post": {
@@ -115,7 +141,7 @@ export async function GET(
             { status: 400 }
           );
         }
-        const session = await getSession();
+        const session = hasSessionCookie ? await getSession() : null;
         const data = await getPostDetail({
           postId,
           commentSort: parseCommentSort(sp.get("sort")),
@@ -123,7 +149,10 @@ export async function GET(
             ? { jwt: session.jwt, instanceHost: session.instanceHost }
             : undefined,
         });
-        return NextResponse.json(data);
+        const isPrivate = Boolean(session) || explicitAuthFlag;
+        return NextResponse.json(data, {
+          headers: cacheHeaders(isPrivate, 45, 120),
+        });
       }
 
       case "community": {
@@ -135,12 +164,17 @@ export async function GET(
           );
         }
         const data = await getCommunityDetail(slug);
-        return NextResponse.json(data);
+        return NextResponse.json(data, {
+          headers: cacheHeaders(false, 120, 300),
+        });
       }
 
       case "communities/popular": {
         const data = await getPopularCommunities(12);
-        return NextResponse.json({ communities: data });
+        return NextResponse.json(
+          { communities: data },
+          { headers: cacheHeaders(false, 300, 900) }
+        );
       }
 
       case "search": {
@@ -149,7 +183,7 @@ export async function GET(
         const mode: SearchMode =
           rawMode === "communities" || rawMode === "posts" ? rawMode : "all";
         const page = Math.max(1, Number(sp.get("page") ?? 1) || 1);
-        const session = await getSession();
+        const session = hasSessionCookie ? await getSession() : null;
         const includeNsfw = resolveIncludeNsfw(session, sp);
         const data = await searchAll({
           query,
@@ -162,7 +196,10 @@ export async function GET(
             ? { jwt: session.jwt, instanceHost: session.instanceHost }
             : undefined,
         });
-        return NextResponse.json(data);
+        const isPrivate = Boolean(session) || explicitAuthFlag || includeNsfw;
+        return NextResponse.json(data, {
+          headers: cacheHeaders(isPrivate, 60, 180),
+        });
       }
 
       default:

@@ -11,7 +11,7 @@ import { formatCompactNumber } from "@/lib/lemmy/normalizers";
 import type { CleanCommunity } from "@/lib/lemmy/types";
 import { cn } from "@/lib/utils";
 
-export const dynamic = "force-dynamic";
+export const revalidate = 300;
 
 export const metadata: Metadata = {
   title: "Explore",

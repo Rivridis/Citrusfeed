@@ -56,6 +56,17 @@ export function AppProviders({ children }: { children: React.ReactNode }) {
   }, [theme]);
 
   useEffect(() => {
+    const hasSessionHint =
+      typeof document !== "undefined" &&
+      document.cookie
+        .split(";")
+        .some((c) => c.trim().startsWith("citrusfeed_has_session="));
+
+    if (!hasSessionHint) {
+      useAuthStore.getState().setSessionData(null, []);
+      return;
+    }
+
     let active = true;
     fetch("/api/lemmy/auth/me")
       .then((res) => (res.ok ? res.json() : null))

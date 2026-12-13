@@ -1,7 +1,9 @@
+import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
 import {
   clearSessionCookie,
   getSession,
+  SESSION_HINT_COOKIE_NAME,
   setSessionCookie,
 } from "@/lib/auth/session";
 import { fetchAuthenticatedUserSite } from "@/lib/lemmy/auth-api";
@@ -18,7 +20,9 @@ export async function GET() {
       session.jwt
     );
     const nextShowNsfw = Boolean(siteData.user.showNsfw);
-    if (Boolean(session.showNsfw) !== nextShowNsfw) {
+    const cookieStore = await cookies();
+    const missingHint = !cookieStore.get(SESSION_HINT_COOKIE_NAME)?.value;
+    if (missingHint || Boolean(session.showNsfw) !== nextShowNsfw) {
       await setSessionCookie({
         jwt: session.jwt,
         instanceHost: session.instanceHost,

@@ -3,11 +3,10 @@ import Link from "next/link";
 import { CommunityView } from "@/components/community/CommunityHeader";
 import { CommunityInfoPanel } from "@/components/community/CommunityInfoPanel";
 import { AppShell } from "@/components/layout/AppShell";
-import { getSession } from "@/lib/auth/session";
 import { getCommunityDetail, getFeedPosts } from "@/lib/lemmy/client";
 import { formatCommunityHandle } from "@/lib/lemmy/normalizers";
 
-export const dynamic = "force-dynamic";
+export const revalidate = 60;
 
 export async function generateMetadata({
   params,
@@ -36,21 +35,13 @@ export default async function CommunityPage({
     >
   > | null = null;
 
-  let includeNsfw = false;
-  let hasSession = false;
   try {
-    const session = await getSession();
-    hasSession = Boolean(session);
-    includeNsfw = Boolean(session?.showNsfw);
     loaded = await Promise.all([
       getCommunityDetail(slug),
       getFeedPosts({
         communitySlug: slug,
         sort: "Hot",
-        includeNsfw,
-        auth: session
-          ? { jwt: session.jwt, instanceHost: session.instanceHost }
-          : undefined,
+        includeNsfw: false,
       }),
     ]);
   } catch {
@@ -86,8 +77,8 @@ export default async function CommunityPage({
       <CommunityView
         community={community}
         initialPage={initialPage}
-        initialIncludeNsfw={includeNsfw}
-        initialHasSession={hasSession}
+        initialIncludeNsfw={false}
+        initialHasSession={false}
       />
     </AppShell>
   );

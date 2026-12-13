@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getSession } from "@/lib/auth/session";
+import { getSession, SESSION_COOKIE_NAME } from "@/lib/auth/session";
 import { getUserProfile } from "@/lib/lemmy/client";
 import type { FeedSort } from "@/lib/lemmy/types";
 
@@ -18,7 +18,9 @@ export async function GET(request: NextRequest) {
     );
   }
 
-  const session = await getSession();
+  const hasSessionCookie = request.cookies.has(SESSION_COOKIE_NAME);
+  const explicitAuthFlag = sp.get("auth") === "1";
+  const session = hasSessionCookie ? await getSession() : null;
   const nsfwParam = sp.get("nsfw");
   const includeNsfw = session
     ? nsfwParam === "1"
@@ -40,7 +42,14 @@ export async function GET(request: NextRequest) {
         ? { jwt: session.jwt, instanceHost: session.instanceHost }
         : undefined,
     });
-    return NextResponse.json(profile);
+    const isPrivate = Boolean(session) || explicitAuthFlag || includeNsfw;
+    return NextResponse.json(profile, {
+      headers: {
+        "Cache-Control": isPrivate
+          ? "private, no-store"
+          : "public, s-maxage=60, stale-while-revalidate=180",
+      },
+    });
   } catch (error) {
     const message =
       error instanceof Error ? error.message : "Could not load user profile.";
