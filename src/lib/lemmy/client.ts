@@ -42,15 +42,70 @@ import type {
 
 const DEFAULT_GATEWAY = "https://lemmy.world";
 
-const responseCache = new Map<
-  string,
-  { expiresAt: number; promise: Promise<unknown> }
->();
+const globalForCache = globalThis as typeof globalThis & {
+  __citrusResponseCache?: Map<
+    string,
+    { expiresAt: number; promise: Promise<unknown> }
+  >;
+};
+
+const responseCache =
+  globalForCache.__citrusResponseCache ??
+  (globalForCache.__citrusResponseCache = new Map<
+    string,
+    { expiresAt: number; promise: Promise<unknown> }
+  >());
 
 function getGatewayUrl(): string {
   const configured = process.env.LEMMY_GATEWAY_URL?.trim();
   if (!configured) return DEFAULT_GATEWAY;
   return configured.replace(/\/+$/, "");
+}
+
+async function fetchJsonWithRetry<T>(
+  url: string,
+  init: RequestInit,
+  timeoutMs: number
+): Promise<T> {
+  const firstTimeout = Math.min(timeoutMs, 4_500);
+  const retryTimeout = Math.min(timeoutMs, 6_500);
+  const timeouts = [firstTimeout, retryTimeout];
+
+  let lastError: unknown;
+  for (let attempt = 0; attempt < timeouts.length; attempt++) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeouts[attempt]);
+    try {
+      const res = await fetch(url, {
+        ...init,
+        signal: controller.signal,
+      });
+
+      if (!res.ok) {
+        const retryableStatus =
+          res.status === 502 || res.status === 503 || res.status === 504;
+        if (retryableStatus && attempt === 0) {
+          await res.body?.cancel?.();
+          continue;
+        }
+        throw new Error(`Upstream API returned ${res.status}`);
+      }
+
+      return (await res.json()) as T;
+    } catch (err) {
+      lastError = err;
+      const isNonRetryableHttp =
+        err instanceof Error &&
+        err.message.startsWith("Upstream API returned ") &&
+        !/Upstream API returned (502|503|504)$/.test(err.message);
+      if (isNonRetryableHttp || attempt === timeouts.length - 1) {
+        throw err;
+      }
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  throw lastError;
 }
 
 async function fetchLemmy<T>(
@@ -74,35 +129,23 @@ async function fetchLemmy<T>(
     }
   }
 
-  const promise = (async () => {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 10_000);
-
-    try {
-      const res = await fetch(cacheKey, {
-        method: "GET",
-        headers: {
-          Accept: "application/json",
-          "User-Agent": "Citrusfeed/1.0 (Read-Only Web Client)",
-        },
-        signal: controller.signal,
-        ...(revalidateSeconds > 0
-          ? { next: { revalidate: revalidateSeconds } }
-          : { cache: "no-store" as const }),
-      });
-
-      if (!res.ok) {
-        throw new Error(`Upstream API returned ${res.status}`);
-      }
-
-      return (await res.json()) as T;
-    } catch (err) {
-      responseCache.delete(cacheKey);
-      throw err;
-    } finally {
-      clearTimeout(timer);
-    }
-  })();
+  const promise = fetchJsonWithRetry<T>(
+    cacheKey,
+    {
+      method: "GET",
+      headers: {
+        Accept: "application/json",
+        "User-Agent": "Citrusfeed/1.0 (Read-Only Web Client)",
+      },
+      ...(revalidateSeconds > 0
+        ? { next: { revalidate: revalidateSeconds } }
+        : { cache: "no-store" as const }),
+    },
+    10_000
+  ).catch((err) => {
+    responseCache.delete(cacheKey);
+    throw err;
+  });
 
   if (revalidateSeconds > 0) {
     if (responseCache.size > 120) {
@@ -507,16 +550,22 @@ export interface OnboardingTopicGroup {
   communities: OnboardingCommunityItem[];
 }
 
-export async function getOnboardingCommunities(
-  topicSlugs?: string[]
-): Promise<OnboardingTopicGroup[]> {
-  const targetTopics =
-    topicSlugs && topicSlugs.length > 0
-      ? TOPIC_CATEGORIES.filter((t) => topicSlugs.includes(t.slug))
-      : TOPIC_CATEGORIES;
+async function loadOnboardingTopicGroup(
+  topic: (typeof TOPIC_CATEGORIES)[number],
+  fetchLive: boolean,
+  maxKeywords: number
+): Promise<OnboardingTopicGroup> {
+  const cacheKey = `onboarding-topic:${topic.slug}:${fetchLive ? maxKeywords : 0}`;
+  const now = Date.now();
+  const cached = responseCache.get(cacheKey);
+  if (cached && cached.expiresAt > now) {
+    return cached.promise as Promise<OnboardingTopicGroup>;
+  }
 
-  const groups = await Promise.all(
-    targetTopics.map(async (topic) => {
+  const promise = (async (): Promise<OnboardingTopicGroup> => {
+    const itemsByKey = new Map<string, OnboardingCommunityItem>();
+
+    if (fetchLive && maxKeywords > 0) {
       const discovery = TOPIC_DISCOVERY_KEYWORDS[topic.slug] ?? {
         keywords: [topic.slug],
       };
@@ -524,29 +573,24 @@ export async function getOnboardingCommunities(
         (discovery.excludeNames ?? []).map((n) => n.toLowerCase())
       );
       const minSubs = discovery.minSubs ?? 200;
+      const keywordsToQuery = discovery.keywords.slice(0, maxKeywords);
 
-      // Keep upstream search fan-out bounded so Workers stay well within CPU limits
-      const keywordsToQuery =
-        targetTopics.length <= 3
-          ? discovery.keywords.slice(0, 2)
-          : discovery.keywords.slice(0, 1);
-
-      const searchPromises = keywordsToQuery.map((kw) =>
-        fetchLemmy<RawSearchResponse>(
-          "search",
-          {
-            q: kw,
-            type_: "Communities",
-            sort: "TopAll",
-            limit: 15,
-          },
-          300
+      const searchResults = await Promise.allSettled(
+        keywordsToQuery.map((kw) =>
+          fetchLemmy<RawSearchResponse>(
+            "search",
+            {
+              q: kw,
+              type_: "Communities",
+              sort: "TopAll",
+              limit: 12,
+            },
+            300
+          )
         )
       );
 
-      const searchResults = await Promise.allSettled(searchPromises);
       const discovered = new Map<string, CleanCommunity>();
-
       for (const r of searchResults) {
         if (r.status !== "fulfilled") continue;
         for (const raw of r.value.communities ?? []) {
@@ -570,9 +614,6 @@ export async function getOnboardingCommunities(
         }
       }
 
-      // Ensure curated communities for the topic are also enriched if missing from keyword hits
-      const itemsByKey = new Map<string, OnboardingCommunityItem>();
-
       for (const norm of discovered.values()) {
         const cleanDesc = norm.description
           ?.replace(/[#*_`>\[\]]/g, "")
@@ -592,42 +633,70 @@ export async function getOnboardingCommunities(
           icon: norm.icon,
         });
       }
+    }
 
-      for (const seed of topic.communities) {
-        const key = seed.name.toLowerCase();
-        if (!itemsByKey.has(key)) {
-          itemsByKey.set(key, {
-            slug: seed.slug,
-            name: seed.name,
-            handle: `c/${seed.name}`,
-            label: seed.label,
-            lemmyName: seed.lemmyName,
-            tagline: seed.tagline,
-            subscribers: 1000,
-            activeWeek: 10,
-          });
-        }
+    for (const seed of topic.communities) {
+      const key = seed.name.toLowerCase();
+      if (!itemsByKey.has(key)) {
+        itemsByKey.set(key, {
+          slug: seed.slug,
+          name: seed.name,
+          handle: `c/${seed.name}`,
+          label: seed.label,
+          lemmyName: seed.lemmyName,
+          tagline: seed.tagline,
+          subscribers: 1000,
+          activeWeek: 10,
+        });
       }
+    }
 
-      const items = Array.from(itemsByKey.values())
-        .sort(
-          (a, b) =>
-            b.activeWeek * 15 +
-            b.subscribers -
-            (a.activeWeek * 15 + a.subscribers)
-        )
-        .slice(0, 12);
+    const items = Array.from(itemsByKey.values())
+      .sort(
+        (a, b) =>
+          b.activeWeek * 15 +
+          b.subscribers -
+          (a.activeWeek * 15 + a.subscribers)
+      )
+      .slice(0, 12);
 
-      return {
-        slug: topic.slug,
-        title: topic.title,
-        icon: topic.icon,
-        communities: items,
-      };
-    })
+    return {
+      slug: topic.slug,
+      title: topic.title,
+      icon: topic.icon,
+      communities: items,
+    };
+  })();
+
+  if (responseCache.size > 150) {
+    const oldestKey = responseCache.keys().next().value;
+    if (oldestKey) responseCache.delete(oldestKey);
+  }
+  responseCache.set(cacheKey, {
+    expiresAt: now + 300_000,
+    promise,
+  });
+
+  return promise;
+}
+
+export async function getOnboardingCommunities(
+  topicSlugs?: string[]
+): Promise<OnboardingTopicGroup[]> {
+  const targetTopics =
+    topicSlugs && topicSlugs.length > 0
+      ? TOPIC_CATEGORIES.filter((t) => topicSlugs.includes(t.slug))
+      : TOPIC_CATEGORIES;
+
+  // Bound upstream search fan-out to stay well below Cloudflare Free Tier CPU limits
+  const maxLiveTopics = 4;
+  const maxKeywords = targetTopics.length <= 2 ? 2 : 1;
+
+  return Promise.all(
+    targetTopics.map((topic, idx) =>
+      loadOnboardingTopicGroup(topic, idx < maxLiveTopics, maxKeywords)
+    )
   );
-
-  return groups;
 }
 
 interface RawSearchResponse {
@@ -677,31 +746,22 @@ async function fetchWithAuthOrGateway<T>(
     }
   }
 
-  const promise = (async () => {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
-    try {
-      const res = await fetch(fullUrl, {
-        method: "GET",
-        headers: {
-          Accept: "application/json",
-          Authorization: `Bearer ${auth.jwt}`,
-          "User-Agent": "Citrusfeed/1.0 (Lemmy Web Client)",
-        },
-        signal: controller.signal,
-        cache: "no-store",
-      });
-      if (!res.ok) {
-        throw new Error(`Upstream API returned ${res.status}`);
-      }
-      return (await res.json()) as T;
-    } catch (err) {
-      responseCache.delete(cacheKey);
-      throw err;
-    } finally {
-      clearTimeout(timer);
-    }
-  })();
+  const promise = fetchJsonWithRetry<T>(
+    fullUrl,
+    {
+      method: "GET",
+      headers: {
+        Accept: "application/json",
+        Authorization: `Bearer ${auth.jwt}`,
+        "User-Agent": "Citrusfeed/1.0 (Lemmy Web Client)",
+      },
+      cache: "no-store",
+    },
+    timeoutMs
+  ).catch((err) => {
+    responseCache.delete(cacheKey);
+    throw err;
+  });
 
   if (revalidateSeconds > 0) {
     if (responseCache.size > 150) {

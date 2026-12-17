@@ -1,85 +1,14 @@
 import type { Metadata } from "next";
-import Link from "next/link";
-import { CommunityView } from "@/components/community/CommunityHeader";
-import { CommunityInfoPanel } from "@/components/community/CommunityInfoPanel";
-import { AppShell } from "@/components/layout/AppShell";
-import { getCommunityDetail, getFeedPosts } from "@/lib/lemmy/client";
-import { formatCommunityHandle } from "@/lib/lemmy/normalizers";
+import { CommunityPageClient } from "@/components/community/CommunityPageClient";
 
-export const revalidate = 60;
+export const metadata: Metadata = {
+  title: "Community",
+};
 
-export async function generateMetadata({
-  params,
-}: {
-  params: Promise<{ slug: string }>;
-}): Promise<Metadata> {
-  const { slug } = await params;
-  const cleanName = decodeURIComponent(slug).split("~")[0];
-  return {
-    title: formatCommunityHandle(cleanName),
-  };
+export function generateStaticParams() {
+  return [{ slug: "__shell__" }];
 }
 
-export default async function CommunityPage({
-  params,
-}: {
-  params: Promise<{ slug: string }>;
-}) {
-  const { slug } = await params;
-
-  let loaded: Awaited<
-    ReturnType<
-      typeof Promise.all<
-        [ReturnType<typeof getCommunityDetail>, ReturnType<typeof getFeedPosts>]
-      >
-    >
-  > | null = null;
-
-  try {
-    loaded = await Promise.all([
-      getCommunityDetail(slug),
-      getFeedPosts({
-        communitySlug: slug,
-        sort: "Hot",
-        includeNsfw: false,
-      }),
-    ]);
-  } catch {
-    loaded = null;
-  }
-
-  if (!loaded) {
-    return (
-      <AppShell>
-        <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-8 text-center space-y-3 mx-3 lg:mx-0">
-          <h1 className="text-lg font-bold">Community unavailable</h1>
-          <p className="text-sm text-[var(--text-secondary)]">
-            We couldn&apos;t load this community right now.
-          </p>
-          <Link
-            href="/explore"
-            className="inline-block px-4 py-2 rounded-full bg-[var(--accent)] text-white text-xs font-semibold"
-          >
-            Browse Topics
-          </Link>
-        </div>
-      </AppShell>
-    );
-  }
-
-  const [community, initialPage] = loaded;
-
-  return (
-    <AppShell
-      mobileTitle={community.handle}
-      rightSidebar={<CommunityInfoPanel community={community} />}
-    >
-      <CommunityView
-        community={community}
-        initialPage={initialPage}
-        initialIncludeNsfw={false}
-        initialHasSession={false}
-      />
-    </AppShell>
-  );
+export default function CommunityPage() {
+  return <CommunityPageClient />;
 }

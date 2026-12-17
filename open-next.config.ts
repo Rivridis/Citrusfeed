@@ -1,5 +1,7 @@
 import { defineCloudflareConfig } from "@opennextjs/cloudflare";
+import staticAssetsIncrementalCache from "@opennextjs/cloudflare/overrides/incremental-cache/static-assets-incremental-cache";
 
 export default defineCloudflareConfig({
-  // Add R2 incremental cache later if needed: https://opennext.js.org/cloudflare/caching
+  incrementalCache: staticAssetsIncrementalCache,
+  enableCacheInterception: true,
 });

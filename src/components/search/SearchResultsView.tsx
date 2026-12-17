@@ -73,6 +73,13 @@ export function SearchResultsView({
   const nsfwFlag = includeNsfw ? "1" : "0";
   const authFlag = user ? "&auth=1" : "";
 
+  const hasSessionCookieHint =
+    typeof document !== "undefined" &&
+    document.cookie
+      .split(";")
+      .some((c) => c.trim().startsWith("citrusfeed_has_session="));
+  const readyToSearch = initialized || !hasSessionCookieHint;
+
   const communitiesQuery = useQuery<CleanCommunity[]>({
     queryKey: [
       "search",
@@ -89,7 +96,7 @@ export function SearchResultsView({
       includeNsfw === initialIncludeNsfw
         ? initialCommunities
         : undefined,
-    enabled: Boolean(trimmedQuery) && initialized,
+    enabled: Boolean(trimmedQuery) && readyToSearch,
     placeholderData: (prev) => prev,
     queryFn: async () => {
       const res = await fetch(
@@ -112,7 +119,7 @@ export function SearchResultsView({
       includeNsfw,
     ],
     staleTime: 60 * 1000,
-    enabled: Boolean(trimmedQuery) && initialized,
+    enabled: Boolean(trimmedQuery) && readyToSearch,
     placeholderData: (prev) => prev,
     queryFn: async () => {
       const res = await fetch(

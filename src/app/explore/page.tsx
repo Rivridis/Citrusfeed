@@ -3,37 +3,16 @@ import { ArrowRight } from "lucide-react";
 import Link from "next/link";
 import { CommunityAvatar } from "@/components/common/CommunityAvatar";
 import { TopicIcon } from "@/components/common/TopicIcon";
-import { SubscribeButton } from "@/components/community/SubscribeButton";
+import { TrendingCommunitiesSection } from "@/components/explore/TrendingCommunitiesSection";
 import { AppShell } from "@/components/layout/AppShell";
 import { TOPIC_CATEGORIES } from "@/config/topics";
-import { getPopularCommunities } from "@/lib/lemmy/client";
-import { formatCompactNumber } from "@/lib/lemmy/normalizers";
-import type { CleanCommunity } from "@/lib/lemmy/types";
 import { cn } from "@/lib/utils";
-
-export const revalidate = 300;
 
 export const metadata: Metadata = {
   title: "Explore",
 };
 
-export default async function ExplorePage() {
-  const curatedNames = new Set(
-    TOPIC_CATEGORIES.flatMap((t) =>
-      t.communities.map((c) => c.name.toLowerCase())
-    )
-  );
-
-  let trending: CleanCommunity[] = [];
-  try {
-    const allPopular = await getPopularCommunities(24);
-    trending = allPopular
-      .filter((c) => !curatedNames.has(c.name.toLowerCase()))
-      .slice(0, 12);
-  } catch {
-    trending = [];
-  }
-
+export default function ExplorePage() {
   return (
     <AppShell mobileTitle="Explore">
       <div className="px-3.5 py-4 lg:p-0 space-y-5">
@@ -102,44 +81,8 @@ export default async function ExplorePage() {
           </div>
         </section>
 
-        {/* Trending Communities */}
-        {trending.length > 0 && (
-          <section className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 space-y-3">
-            <h2 className="text-xs font-bold uppercase tracking-wider text-[var(--text-muted)]">
-              Trending Communities
-            </h2>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-              {trending.map((c) => (
-                <div
-                  key={c.slug}
-                  className="flex items-center justify-between gap-3 p-2.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/40 hover:border-[var(--border-strong)] transition-colors"
-                >
-                  <Link
-                    href={`/c/${c.slug}`}
-                    prefetch={false}
-                    className="flex items-center gap-3 min-w-0 flex-1 group"
-                  >
-                    <CommunityAvatar name={c.name} icon={c.icon} size="md" />
-                    <div className="min-w-0">
-                      <div className="text-sm font-bold text-[var(--text-primary)] group-hover:text-[var(--accent)] truncate transition-colors">
-                        {c.handle}
-                      </div>
-                      <div className="text-xs text-[var(--text-secondary)] truncate">
-                        {formatCompactNumber(c.subscribers)} members
-                      </div>
-                    </div>
-                  </Link>
-                  <SubscribeButton
-                    community={{
-                      ...c,
-                      lemmyName: c.sourceAddress.replace(/^!/, ""),
-                    }}
-                  />
-                </div>
-              ))}
-            </div>
-          </section>
-        )}
+        {/* Trending Communities (loaded client-side from edge-cached API) */}
+        <TrendingCommunitiesSection />
       </div>
     </AppShell>
   );

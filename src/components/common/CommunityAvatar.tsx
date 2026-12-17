@@ -50,6 +50,8 @@ export function CommunityAvatar({
       <img
         src={icon}
         alt={`c/${name}`}
+        loading="lazy"
+        decoding="async"
         onError={() => setFailed(true)}
         className={cn(
           "rounded-full object-cover shrink-0 bg-[var(--bg-subtle)]",

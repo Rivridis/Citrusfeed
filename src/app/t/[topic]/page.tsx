@@ -5,12 +5,14 @@ import { CommunityAvatar } from "@/components/common/CommunityAvatar";
 import { TopicIcon } from "@/components/common/TopicIcon";
 import { PostFeed } from "@/components/feed/PostFeed";
 import { AppShell } from "@/components/layout/AppShell";
-import { findTopicBySlug } from "@/config/topics";
-import { getTopicFeed, raceWithTimeout } from "@/lib/lemmy/client";
-import type { FeedPage } from "@/lib/lemmy/types";
+import { TOPIC_CATEGORIES, findTopicBySlug } from "@/config/topics";
 import { cn } from "@/lib/utils";
 
-export const revalidate = 60;
+export const dynamicParams = false;
+
+export function generateStaticParams() {
+  return TOPIC_CATEGORIES.map((t) => ({ topic: t.slug }));
+}
 
 export async function generateMetadata({
   params,
@@ -32,20 +34,6 @@ export default async function TopicFeedPage({
   const { topic: slug } = await params;
   const topic = findTopicBySlug(slug);
   if (!topic) notFound();
-
-  let initialPage: FeedPage | undefined;
-  try {
-    initialPage = await raceWithTimeout(
-      getTopicFeed({
-        topicSlug: topic.slug,
-        sort: "Hot",
-        includeNsfw: false,
-      }),
-      800
-    );
-  } catch {
-    initialPage = undefined;
-  }
 
   return (
     <AppShell
@@ -135,7 +123,6 @@ export default async function TopicFeedPage({
 
       <PostFeed
         source={{ mode: "topic", topicSlug: topic.slug }}
-        initialPage={initialPage}
         initialIncludeNsfw={false}
         initialHasSession={false}
       />

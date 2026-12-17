@@ -8,7 +8,7 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { memo, useState } from "react";
 import { CommunityAvatar } from "@/components/common/CommunityAvatar";
 import { VoteControl } from "@/components/common/VoteControl";
 import { PostActionsControl } from "@/components/post/PostActionsControl";
@@ -22,7 +22,7 @@ import type { FeedPost } from "@/lib/lemmy/types";
 import { useAuthStore } from "@/stores/auth";
 import { PostMediaPreview } from "./PostMediaPreview";
 
-export function PostCard({
+export const PostCard = memo(function PostCard({
   post,
   hideCommunity = false,
   showOwnerActions = false,
@@ -184,4 +184,4 @@ export function PostCard({
       </div>
     </article>
   );
-}
+});

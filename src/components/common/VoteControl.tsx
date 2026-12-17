@@ -27,7 +27,8 @@ export function VoteControl({
   variant?: "pill" | "compact";
 }) {
   const queryClient = useContext(QueryClientContext);
-  const { user, openLogin } = useAuthStore();
+  const user = useAuthStore((s) => s.user);
+  const openLogin = useAuthStore((s) => s.openLogin);
   const recordedVote = useVoteStore(
     (s) =>
       s.votes[`${kind}:${id}`] ??

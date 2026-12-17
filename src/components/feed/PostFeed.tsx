@@ -2,7 +2,7 @@
 
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { AlertCircle, Loader2, RefreshCw } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type {
   FeedListing,
   FeedPage,
@@ -50,7 +50,8 @@ export function PostFeed({
   initialIncludeNsfw?: boolean;
   initialHasSession?: boolean;
 }) {
-  const { user, initialized } = useAuthStore();
+  const user = useAuthStore((s) => s.user);
+  const initialized = useAuthStore((s) => s.initialized);
   const [sort, setSort] = useState<FeedSort>("Hot");
   const [topPeriod, setTopPeriod] = useState<TopPeriod>("TopDay");
   const sentinelRef = useRef<HTMLDivElement>(null);
@@ -145,16 +146,19 @@ export function PostFeed({
   }, [fetchNextPage, hasNextPage, isFetchingNextPage]);
 
   // Deduplicate posts across cursor pages cleanly
-  const posts: FeedPost[] = [];
-  const seen = new Set<number>();
-  for (const page of data?.pages ?? []) {
-    for (const post of page.posts) {
-      if (!seen.has(post.id)) {
-        seen.add(post.id);
-        posts.push(post);
+  const posts = useMemo(() => {
+    const out: FeedPost[] = [];
+    const seen = new Set<number>();
+    for (const page of data?.pages ?? []) {
+      for (const post of page.posts) {
+        if (!seen.has(post.id)) {
+          seen.add(post.id);
+          out.push(post);
+        }
       }
     }
-  }
+    return out;
+  }, [data?.pages]);
 
   return (
     <div>

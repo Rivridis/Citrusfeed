@@ -8,7 +8,7 @@ import {
   Plus,
   Trash2,
 } from "lucide-react";
-import { useState } from "react";
+import { memo, useState } from "react";
 import { MarkdownContent } from "@/components/common/MarkdownContent";
 import { VoteControl } from "@/components/common/VoteControl";
 import {
@@ -37,7 +37,7 @@ function countDescendants(node: CommentNode): number {
   return total;
 }
 
-export function CommentItem({
+export const CommentItem = memo(function CommentItem({
   comment,
   postAuthorId,
   postApId,
@@ -56,7 +56,8 @@ export function CommentItem({
   onCommentUpdated?: (updated: CommentNode) => void;
   depth?: number;
 }) {
-  const { user, openLogin } = useAuthStore();
+  const user = useAuthStore((s) => s.user);
+  const openLogin = useAuthStore((s) => s.openLogin);
   const [collapsed, setCollapsed] = useState(false);
   const [expandDeep, setExpandDeep] = useState(false);
   const [replyOpen, setReplyOpen] = useState(false);
@@ -411,4 +412,4 @@ export function CommentItem({
       </div>
     </div>
   );
-}
+});

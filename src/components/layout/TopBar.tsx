@@ -201,6 +201,7 @@ export function TopBar({ customTitle }: { customTitle?: string }) {
 
             <Link
               href="/"
+              prefetch={false}
               className="flex items-center gap-2 shrink-0 group"
               aria-label="Citrusfeed Home"
             >
@@ -228,7 +229,10 @@ export function TopBar({ customTitle }: { customTitle?: string }) {
               onClick={() => setMobileDrawerOpen(true)}
               className="lg:hidden inline-flex items-center gap-1 px-2 py-1 rounded-lg hover:bg-[var(--bg-hover)] min-w-0"
             >
-              <span className="font-bold text-base truncate text-[var(--text-primary)]">
+              <span
+                suppressHydrationWarning
+                className="font-bold text-base truncate text-[var(--text-primary)]"
+              >
                 {pageTitle}
               </span>
               <ChevronDown className="h-4 w-4 text-[var(--text-secondary)] shrink-0" />

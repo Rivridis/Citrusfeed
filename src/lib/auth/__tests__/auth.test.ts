@@ -21,11 +21,17 @@ import {
   pickPrioritizedLoginFailure,
   resolveLoginTargets,
 } from "@/lib/lemmy/auth-shared";
+import { handleLemmyApiRequest } from "@/lib/worker/api-router";
 import {
+  buildClearSessionCookieHeaders,
+  buildSetSessionCookieHeaders,
   decryptPendingSelection,
   decryptSession,
   encryptPendingSelection,
   encryptSession,
+  getSessionFromRequest,
+  parseCookieHeader,
+  SESSION_COOKIE_NAME,
 } from "../session";
 
 describe("Encrypted session cookies", () => {
@@ -794,6 +800,82 @@ describe("Signup rotation and login parsing", () => {
       "indiemusic",
       "ambientmusic",
     ]);
+
+    vi.unstubAllGlobals();
+  });
+
+  it("parses Web request session cookies and serves /api/lemmy/auth/me without Next.js runtime", async () => {
+    const { setCookies } = buildSetSessionCookieHeaders({
+      jwt: "jwt-web-1",
+      instanceHost: "lemmy.world",
+      username: "alex",
+      userId: 77,
+      showNsfw: false,
+    });
+    expect(setCookies).toHaveLength(2);
+    const cookieVal = setCookies[0].split(";")[0];
+    const parsedMap = parseCookieHeader(`${cookieVal}; extra=abc%201`);
+    expect(parsedMap.extra).toBe("abc 1");
+
+    const req = new Request("https://citrusfeed.example.com/api/lemmy/auth/me", {
+      headers: { cookie: cookieVal },
+    });
+    const session = getSessionFromRequest(req);
+    expect(session?.username).toBe("alex");
+    expect(session?.instanceHost).toBe("lemmy.world");
+    expect(session?.userId).toBe(77);
+
+    const cleared = buildClearSessionCookieHeaders();
+    expect(cleared.every((c) => c.includes("Max-Age=0"))).toBe(true);
+
+    const anonReq = new Request(
+      "https://citrusfeed.example.com/api/lemmy/auth/me"
+    );
+    const anonRes = await handleLemmyApiRequest(
+      anonReq,
+      new URL(anonReq.url)
+    );
+    expect(anonRes?.status).toBe(200);
+    expect(await anonRes?.json()).toEqual({
+      user: null,
+      subscribedCommunities: [],
+    });
+    expect(SESSION_COOKIE_NAME).toBe("citrusfeed_session");
+  });
+
+  it("retries once on transient upstream 502/network error without retrying 404", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce({
+        ok: false,
+        status: 502,
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => ({ posts: [] }),
+      })
+      .mockResolvedValueOnce({
+        ok: false,
+        status: 404,
+      });
+
+    vi.stubGlobal("fetch", fetchMock);
+
+    const recovered = await getFeedPosts({
+      communitySlug: "retry_test_comm",
+      sort: "Hot",
+    });
+    expect(recovered.posts).toEqual([]);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+
+    await expect(
+      getFeedPosts({
+        communitySlug: "missing_comm_404",
+        sort: "Hot",
+      })
+    ).rejects.toThrow("Upstream API returned 404");
+    expect(fetchMock).toHaveBeenCalledTimes(3);
 
     vi.unstubAllGlobals();
   });

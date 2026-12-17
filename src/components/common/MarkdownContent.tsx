@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import type { ReactNode } from "react";
-import { Fragment } from "react";
+import { Fragment, memo, useMemo } from "react";
 import { useHydrated } from "@/hooks/useHydrated";
 import { resolveInAppHref } from "@/lib/lemmy/normalizers";
 import { cn } from "@/lib/utils";
@@ -731,17 +731,21 @@ function renderBlocks(
   return blocks;
 }
 
-function MarkdownBlock({
+const MarkdownBlock = memo(function MarkdownBlock({
   content,
   compact,
 }: {
   content: string;
   compact: boolean;
 }) {
-  return <>{renderBlocks(content, compact)}</>;
-}
+  const blocks = useMemo(
+    () => renderBlocks(content, compact),
+    [content, compact]
+  );
+  return <>{blocks}</>;
+});
 
-export function MarkdownContent({
+export const MarkdownContent = memo(function MarkdownContent({
   content,
   className,
   compact = false,
@@ -751,6 +755,10 @@ export function MarkdownContent({
   compact?: boolean;
 }) {
   const hydrated = useHydrated();
+  const segments = useMemo(
+    () => (hydrated ? splitLemmySpoilers(content) : []),
+    [hydrated, content]
+  );
 
   if (!hydrated) {
     return (
@@ -765,8 +773,6 @@ export function MarkdownContent({
       </div>
     );
   }
-
-  const segments = splitLemmySpoilers(content);
 
   return (
     <div
@@ -796,4 +802,4 @@ export function MarkdownContent({
       )}
     </div>
   );
-}
+});
