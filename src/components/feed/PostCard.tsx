@@ -39,7 +39,15 @@ export const PostCard = memo(function PostCard({
   const user = useAuthStore((s) => s.user);
   const [copied, setCopied] = useState(false);
 
-  const postUrl = `/post/${post.id}`;
+  const activeReadHost = user?.instanceHost?.toLowerCase() ?? "lemmy.world";
+  const isCrossHostPost =
+    Boolean(post.sourceHost) &&
+    post.sourceHost!.toLowerCase() !== activeReadHost;
+  const postUrl = isCrossHostPost
+    ? `/post/${post.id}?host=${encodeURIComponent(post.sourceHost!)}${
+        post.apId ? `&ap=${encodeURIComponent(post.apId)}` : ""
+      }`
+    : `/post/${post.id}`;
   const isOwnPost =
     showOwnerActions &&
     isOwnContent({ user, author: post.author, sourceHost: post.sourceHost });

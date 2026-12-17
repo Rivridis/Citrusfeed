@@ -1,5 +1,9 @@
 import { isAllowedInstanceHost } from "@/config/instances";
 import {
+  detectPlatformSync,
+  type FediversePlatform,
+} from "@/lib/fediverse/platform";
+import {
   formatRateLimitMessage,
   friendlyLemmyError,
   parseLemmyResponseBody,
@@ -13,7 +17,7 @@ interface RawDirectLoginResponse {
 }
 
 export type DirectLoginResult =
-  | { kind: "ok"; host: string; jwt: string }
+  | { kind: "ok"; host: string; jwt: string; platform: FediversePlatform }
   | {
       kind: "error";
       host: string;
@@ -25,7 +29,7 @@ export type DirectLoginResult =
   | { kind: "cors_or_network"; host: string };
 
 /**
- * Authenticates directly from the user's browser against the target Lemmy instance
+ * Authenticates directly from the user's browser against the target Lemmy or PieFed instance
  * so login requests originate from each user's own IP rather than a shared server/Worker IP.
  */
 export async function directLoginOnHost(params: {
@@ -33,6 +37,7 @@ export async function directLoginOnHost(params: {
   usernameOrEmail: string;
   password: string;
   totpToken?: string;
+  platform?: FediversePlatform;
   timeoutMs?: number;
 }): Promise<DirectLoginResult> {
   const cleanHost = params.host.trim().toLowerCase();
@@ -45,6 +50,9 @@ export async function directLoginOnHost(params: {
     };
   }
 
+  const effectivePlatform: FediversePlatform =
+    params.platform ?? detectPlatformSync(cleanHost) ?? "lemmy";
+
   const controller = new AbortController();
   const timer = setTimeout(
     () => controller.abort(),
@@ -52,6 +60,66 @@ export async function directLoginOnHost(params: {
   );
 
   try {
+    if (effectivePlatform === "piefed") {
+      const cleanUser = params.usernameOrEmail.trim().replace(/^@/, "");
+      const atIdx = cleanUser.indexOf("@");
+      const pieFedUsername = atIdx > 0 ? cleanUser.slice(0, atIdx) : cleanUser;
+
+      const res = await fetch(`https://${cleanHost}/api/alpha/user/login`, {
+        method: "POST",
+        headers: {
+          Accept: "application/json",
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          username: pieFedUsername,
+          password: params.password,
+        }),
+        signal: controller.signal,
+      });
+
+      const text = await res.text();
+      const data = parseLemmyResponseBody<{ jwt?: string; message?: string }>(
+        text,
+        res.status
+      );
+      const retryAfterSeconds = parseRetryAfterSeconds(
+        res.headers?.get?.("retry-after")
+      );
+
+      if (!res.ok) {
+        const message =
+          res.status === 429
+            ? formatRateLimitMessage(retryAfterSeconds)
+            : data.message?.trim() ||
+              `Incorrect PieFed username or password (${res.status}).`;
+        return {
+          kind: "error",
+          host: cleanHost,
+          message,
+          code: data.error,
+          status: res.status,
+          retryAfterSeconds,
+        };
+      }
+
+      if (!data.jwt) {
+        return {
+          kind: "error",
+          host: cleanHost,
+          message: "PieFed server did not return a session token.",
+          status: 401,
+        };
+      }
+
+      return {
+        kind: "ok",
+        host: cleanHost,
+        jwt: data.jwt,
+        platform: "piefed",
+      };
+    }
+
     const res = await fetch(`https://${cleanHost}/api/v3/user/login`, {
       method: "POST",
       headers: {
@@ -116,7 +184,7 @@ export async function directLoginOnHost(params: {
       };
     }
 
-    return { kind: "ok", host: cleanHost, jwt: data.jwt };
+    return { kind: "ok", host: cleanHost, jwt: data.jwt, platform: "lemmy" };
   } catch (err) {
     if (err instanceof DOMException && err.name === "AbortError") {
       return {

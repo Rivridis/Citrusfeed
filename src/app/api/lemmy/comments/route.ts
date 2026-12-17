@@ -52,6 +52,7 @@ export async function POST(request: NextRequest) {
         typeof body.parentApId === "string" ? body.parentApId : undefined,
       sourceHost:
         typeof body.sourceHost === "string" ? body.sourceHost : undefined,
+      platform: session.platform,
     });
 
     invalidateAuthReadCache(session.jwt);
@@ -98,6 +99,7 @@ export async function PATCH(request: NextRequest) {
       apId: typeof body.apId === "string" ? body.apId : undefined,
       sourceHost:
         typeof body.sourceHost === "string" ? body.sourceHost : undefined,
+      platform: session.platform,
     });
 
     invalidateAuthReadCache(session.jwt);
@@ -140,6 +142,7 @@ export async function DELETE(request: NextRequest) {
       apId: typeof body.apId === "string" ? body.apId : undefined,
       sourceHost:
         typeof body.sourceHost === "string" ? body.sourceHost : undefined,
+      platform: session.platform,
     });
 
     invalidateAuthReadCache(session.jwt);

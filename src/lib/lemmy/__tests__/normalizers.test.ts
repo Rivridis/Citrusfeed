@@ -21,6 +21,13 @@ import type {
   RawLemmyCommentView,
   RawLemmyPostView,
 } from "../types";
+import {
+  normalizePieFedCommunity,
+  normalizePieFedPost,
+  normalizePieFedReplies,
+  normalizePieFedUserProfile,
+} from "@/lib/piefed/normalizers";
+import type { PieFedPostView } from "@/lib/piefed/types";
 
 describe("Lemmy domain stripping and handles", () => {
   it("strips @domain.tld and leading prefixes cleanly", () => {
@@ -421,5 +428,206 @@ describe("resolveInAppHref", () => {
     );
     expect(resolveInAppHref("https://chatgpt.com/c/abc-123")).toBeNull();
     expect(resolveInAppHref("https://github.com/Rivridis/Citrusfeed")).toBeNull();
+    expect(resolveInAppHref("https://piefed.social/community/piefed_meta")).toBe(
+      "/c/piefed_meta~piefed.social"
+    );
+    expect(resolveInAppHref("https://piefed.social/u/rimu")).toBe(
+      "/u/rimu~piefed.social"
+    );
+  });
+});
+
+describe("PieFed normalizers cross-compatibility", () => {
+  it("normalizes PieFed posts, communities, replies, and user profiles into shared UI types", () => {
+    const samplePostView: PieFedPostView = {
+      post: {
+        id: 2739307,
+        user_id: 1,
+        community_id: 127,
+        title: "PieFed federation release",
+        body: "Native Alpha API notes",
+        url: "https://example.org/pic.jpg",
+        thumbnail_url: "https://media.piefed.social/thumb.webp",
+        ap_id: "https://piefed.social/post/2739307",
+        local: true,
+        deleted: false,
+        removed: false,
+        locked: false,
+        nsfw: false,
+        sticky: true,
+        language_id: 1,
+        published: "2026-12-17T12:00:00Z",
+        image_details: { width: 800, height: 600 },
+      },
+      creator: {
+        id: 1,
+        user_name: "rimu",
+        title: "Rimu",
+        avatar: "https://media.piefed.social/rimu.jpg",
+        actor_id: "https://piefed.social/u/rimu",
+        banned: false,
+        bot: false,
+        deleted: false,
+        instance_id: 1,
+        local: true,
+      },
+      community: {
+        id: 127,
+        name: "piefed_meta",
+        title: "PieFed Meta",
+        description: "Discuss PieFed",
+        icon: "https://media.piefed.social/meta.webp",
+        actor_id: "https://piefed.social/c/piefed_meta",
+        ap_domain: "piefed.social",
+        nsfw: false,
+        local: true,
+        deleted: false,
+        hidden: false,
+        removed: false,
+        restricted_to_mods: false,
+        published: "2024-01-01T00:00:00Z",
+      },
+      counts: {
+        post_id: 2739307,
+        comments: 12,
+        score: 45,
+        upvotes: 46,
+        downvotes: 1,
+        published: "2026-12-17T12:00:00Z",
+        newest_comment_time: "2026-12-17T13:00:00Z",
+        cross_posts: 0,
+      },
+      my_vote: 1,
+      saved: false,
+      read: false,
+      hidden: false,
+      subscribed: "Subscribed",
+      banned_from_community: false,
+      creator_banned_from_community: false,
+      creator_is_admin: true,
+      creator_is_moderator: false,
+      unread_comments: 0,
+    };
+
+    const feedPost = normalizePieFedPost(samplePostView, "piefed.social");
+    expect(feedPost.title).toBe("PieFed federation release");
+    expect(feedPost.platform).toBe("piefed");
+    expect(feedPost.sourceHost).toBe("piefed.social");
+    expect(feedPost.myVote).toBe(1);
+    expect(feedPost.pinned).toBe(true);
+    expect(feedPost.author.handle).toBe("rimu");
+    expect(feedPost.author.displayName).toBe("Rimu");
+    expect(feedPost.community.slug).toBe("piefed_meta~piefed.social");
+    expect(feedPost.media.kind).toBe("image");
+
+    const comm = normalizePieFedCommunity(
+      {
+        community: samplePostView.community,
+        counts: {
+          id: 127,
+          post_count: 500,
+          post_reply_count: 2000,
+          subscriptions_count: 1400,
+          total_subscriptions_count: 2100,
+          active_weekly: 320,
+          published: "2024-01-01T00:00:00Z",
+        },
+        subscribed: "Subscribed",
+      },
+      "piefed.social"
+    );
+    expect(comm.subscribers).toBe(2100);
+    expect(comm.activeWeek).toBe(320);
+    expect(comm.sourceAddress).toBe("piefed_meta@piefed.social");
+
+    const tree = normalizePieFedReplies(
+      [
+        {
+          comment: {
+            id: 10,
+            user_id: 2,
+            post_id: 2739307,
+            body: "Top comment",
+            path: "0.10",
+            ap_id: "https://piefed.social/comment/10",
+            local: true,
+            deleted: false,
+            removed: false,
+            language_id: 1,
+            published: "2026-12-17T12:10:00Z",
+          },
+          creator: samplePostView.creator,
+          counts: {
+            comment_id: 10,
+            child_count: 1,
+            score: 8,
+            upvotes: 8,
+            downvotes: 0,
+            published: "2026-12-17T12:10:00Z",
+          },
+          my_vote: 1,
+          saved: false,
+          subscribed: "NotSubscribed",
+          creator_is_admin: false,
+          creator_is_moderator: false,
+          creator_banned_from_community: false,
+          creator_blocked: false,
+          replies: [
+            {
+              comment: {
+                id: 11,
+                user_id: 1,
+                post_id: 2739307,
+                body: "Nested reply",
+                path: "0.10.11",
+                ap_id: "https://piefed.social/comment/11",
+                local: true,
+                deleted: false,
+                removed: false,
+                language_id: 1,
+                published: "2026-12-17T12:15:00Z",
+              },
+              creator: samplePostView.creator,
+              counts: {
+                comment_id: 11,
+                child_count: 0,
+                score: 3,
+                upvotes: 3,
+                downvotes: 0,
+                published: "2026-12-17T12:15:00Z",
+              },
+              saved: false,
+              subscribed: "NotSubscribed",
+              creator_is_admin: false,
+              creator_is_moderator: false,
+              creator_banned_from_community: false,
+              creator_blocked: false,
+              replies: [],
+            },
+          ],
+        },
+      ],
+      "piefed.social"
+    );
+    expect(tree).toHaveLength(1);
+    expect(tree[0].depth).toBe(0);
+    expect(tree[0].children[0].depth).toBe(1);
+    expect(tree[0].children[0].content).toBe("Nested reply");
+
+    const profile = normalizePieFedUserProfile(
+      {
+        person_view: {
+          person: samplePostView.creator,
+          counts: { person_id: 1, post_count: 10, comment_count: 25 },
+          is_admin: true,
+        },
+        posts: [samplePostView],
+        comments: [],
+      },
+      "piefed.social"
+    );
+    expect(profile.person.fullHandle).toBe("rimu@piefed.social");
+    expect(profile.person.postCount).toBe(10);
+    expect(profile.posts).toHaveLength(1);
   });
 });

@@ -1662,4 +1662,166 @@ describe("CreatePostView & ProfileView", () => {
     expect(screen.getByText("Col A", { selector: "th" })).toBeInTheDocument();
     expect(screen.getByText("val2", { selector: "td" })).toBeInTheDocument();
   });
+
+  it("shows Lemmy default and PieFed toggle in AuthModal login flow", async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === "https://piefed.social/api/alpha/user/login") {
+        expect(JSON.parse(String(init?.body))).toEqual({
+          username: "rimu",
+          password: "piefed-password",
+        });
+        return {
+          ok: true,
+          status: 200,
+          headers: new Headers(),
+          text: async () => JSON.stringify({ jwt: "pf-browser-jwt" }),
+        } as Response;
+      }
+      if (url === "/api/lemmy/auth/session") {
+        const body = JSON.parse(String(init?.body)) as {
+          accounts: Array<{ instanceHost: string; jwt: string; platform: string }>;
+        };
+        expect(body.accounts[0]).toEqual({
+          instanceHost: "piefed.social",
+          jwt: "pf-browser-jwt",
+          platform: "piefed",
+        });
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            user: {
+              id: 1,
+              username: "rimu",
+              handle: "rimu",
+              displayName: "Rimu",
+              instanceHost: "piefed.social",
+              fullHandle: "rimu@piefed.social",
+              platform: "piefed",
+              showNsfw: false,
+            },
+            subscribedCommunities: [
+              {
+                id: 127,
+                slug: "piefed_meta~piefed.social",
+                handle: "c/piefed_meta",
+                name: "piefed_meta",
+                title: "PieFed Meta",
+                nsfw: false,
+                lemmyName: "piefed_meta@piefed.social",
+              },
+            ],
+          }),
+        } as Response;
+      }
+      return { ok: true, status: 200, json: async () => ({ posts: [] }) } as Response;
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    useAuthStore.setState({
+      user: null,
+      subscribedCommunities: [],
+      authModalOpen: true,
+      authModalTab: "login",
+      initialized: true,
+    });
+
+    const qc = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+
+    render(
+      <QueryClientProvider client={qc}>
+        <AuthModal />
+      </QueryClientProvider>
+    );
+
+    const lemmyBtn = screen.getByRole("button", { name: /^Lemmy$/i });
+    const pieFedBtn = screen.getByRole("button", { name: /^PieFed$/i });
+    expect(lemmyBtn).toHaveAttribute("aria-pressed", "true");
+    expect(pieFedBtn).toHaveAttribute("aria-pressed", "false");
+
+    fireEvent.click(pieFedBtn);
+    expect(pieFedBtn).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByLabelText(/PieFed Server/i)).toHaveValue("piefed.social");
+    expect(screen.queryByRole("button", { name: /^Sign Up$/i })).toBeInTheDocument();
+
+    fireEvent.change(
+      screen.getByPlaceholderText("username or user@piefed.social"),
+      { target: { value: "rimu" } }
+    );
+    fireEvent.change(screen.getByPlaceholderText("Password"), {
+      target: { value: "piefed-password" },
+    });
+    fireEvent.click(
+      screen.getByRole("button", { name: /Log In with PieFed/i })
+    );
+
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(useAuthStore.getState().user?.fullHandle).toBe("rimu@piefed.social");
+    expect(useAuthStore.getState().user?.platform).toBe("piefed");
+
+    vi.unstubAllGlobals();
+  });
+
+  it("links cross-instance PieFed posts with ?host= and ?ap= params", () => {
+    useAuthStore.setState({ user: null, initialized: true });
+    const pieFedPost: FeedPost = {
+      id: 2739307,
+      apId: "https://piefed.social/post/2739307",
+      sourceHost: "piefed.social",
+      platform: "piefed",
+      title: "Cross-instance PieFed discussion",
+      publishedAt: "2026-12-17T12:00:00Z",
+      nsfw: false,
+      pinned: false,
+      locked: false,
+      score: 12,
+      commentsCount: 4,
+      community: {
+        id: 127,
+        slug: "piefed_meta~piefed.social",
+        handle: "c/piefed_meta",
+        name: "piefed_meta",
+        title: "PieFed Meta",
+        nsfw: false,
+      },
+      author: {
+        id: 1,
+        handle: "rimu",
+        displayName: "Rimu",
+      },
+      media: { kind: "text", images: [] },
+    };
+
+    render(<PostCard post={pieFedPost} />);
+    const postLink = screen.getByRole("link", {
+      name: /Cross-instance PieFed discussion/i,
+    });
+    expect(postLink).toHaveAttribute(
+      "href",
+      "/post/2739307?host=piefed.social&ap=https%3A%2F%2Fpiefed.social%2Fpost%2F2739307"
+    );
+  });
+
+  it("never renders nested <a> descendants inside markdown links or URLs", () => {
+    const { container } = render(
+      <MarkdownContent
+        content={
+          "Check [https://example.com/article](https://example.com/article) and [**https://another.org**](https://another.org) and [outer [inner](https://inner.org)](https://outer.org)"
+        }
+      />
+    );
+
+    const anchors = container.querySelectorAll("a");
+    expect(anchors.length).toBeGreaterThanOrEqual(3);
+    anchors.forEach((anchor) => {
+      expect(anchor.querySelector("a")).toBeNull();
+    });
+  });
 });

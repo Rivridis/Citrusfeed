@@ -1,4 +1,5 @@
 import { isAllowedInstanceHost, SIGNUP_INSTANCES } from "@/config/instances";
+import type { FediversePlatform } from "@/lib/fediverse/platform";
 import {
   buildClearSessionCookieHeaders,
   buildRotationCookieHeader,
@@ -298,7 +299,11 @@ export async function handleLemmyApiRequest(
                 limit: Math.min(30, Number(sp.get("limit") ?? 20) || 20),
                 includeNsfw,
                 auth: session
-                  ? { jwt: session.jwt, instanceHost: session.instanceHost }
+                  ? {
+                      jwt: session.jwt,
+                      instanceHost: session.instanceHost,
+                      platform: session.platform,
+                    }
                   : undefined,
               })
           );
@@ -329,7 +334,11 @@ export async function handleLemmyApiRequest(
                 pageCursor: sp.get("cursor") ?? undefined,
                 includeNsfw,
                 auth: session
-                  ? { jwt: session.jwt, instanceHost: session.instanceHost }
+                  ? {
+                      jwt: session.jwt,
+                      instanceHost: session.instanceHost,
+                      platform: session.platform,
+                    }
                   : undefined,
               })
           );
@@ -340,6 +349,10 @@ export async function handleLemmyApiRequest(
           if (!Number.isInteger(postId) || postId <= 0) {
             return jsonRes({ error: "Invalid post id" }, { status: 400 });
           }
+          const rawHost = normalizeCustomHost(sp.get("host") ?? undefined);
+          const host =
+            rawHost && isAllowedInstanceHost(rawHost) ? rawHost : undefined;
+          const apId = sp.get("ap")?.trim() || undefined;
           const session = hasSessionCookie
             ? getSessionFromRequest(request)
             : null;
@@ -355,8 +368,14 @@ export async function handleLemmyApiRequest(
               getPostDetail({
                 postId,
                 commentSort: parseCommentSort(sp.get("sort")),
+                host,
+                apId,
                 auth: session
-                  ? { jwt: session.jwt, instanceHost: session.instanceHost }
+                  ? {
+                      jwt: session.jwt,
+                      instanceHost: session.instanceHost,
+                      platform: session.platform,
+                    }
                   : undefined,
               })
           );
@@ -370,15 +389,48 @@ export async function handleLemmyApiRequest(
               { status: 400 }
             );
           }
-          return await withPublicJsonCache(request, true, 120, 300, ctx, () =>
-            getCommunityDetail(slug)
+          const session = hasSessionCookie
+            ? getSessionFromRequest(request)
+            : null;
+          const isPublic = !session && !explicitAuthFlag;
+          return await withPublicJsonCache(request, isPublic, 120, 300, ctx, () =>
+            getCommunityDetail(
+              slug,
+              session
+                ? {
+                    jwt: session.jwt,
+                    instanceHost: session.instanceHost,
+                    platform: session.platform,
+                  }
+                : undefined
+            )
           );
         }
 
         case "communities/popular": {
-          return await withPublicJsonCache(request, true, 300, 900, ctx, async () => ({
-            communities: await getPopularCommunities(12),
-          }));
+          const session = hasSessionCookie
+            ? getSessionFromRequest(request)
+            : null;
+          const isPublic = !session && !explicitAuthFlag;
+          return await withPublicJsonCache(
+            request,
+            isPublic,
+            300,
+            900,
+            ctx,
+            async () => ({
+              communities: await getPopularCommunities(
+                12,
+                session
+                  ? {
+                      jwt: session.jwt,
+                      instanceHost: session.instanceHost,
+                      platform: session.platform,
+                    }
+                  : undefined
+              ),
+            })
+          );
         }
 
         case "communities/onboarding": {
@@ -436,7 +488,11 @@ export async function handleLemmyApiRequest(
                 page,
                 includeNsfw,
                 auth: session
-                  ? { jwt: session.jwt, instanceHost: session.instanceHost }
+                  ? {
+                      jwt: session.jwt,
+                      instanceHost: session.instanceHost,
+                      platform: session.platform,
+                    }
                   : undefined,
               })
           );
@@ -484,7 +540,11 @@ export async function handleLemmyApiRequest(
                   page,
                   includeNsfw,
                   auth: session
-                    ? { jwt: session.jwt, instanceHost: session.instanceHost }
+                    ? {
+                        jwt: session.jwt,
+                        instanceHost: session.instanceHost,
+                        platform: session.platform,
+                      }
                     : undefined,
                 })
             );
@@ -508,7 +568,11 @@ export async function handleLemmyApiRequest(
           const resolvedPath = await resolveExternalLemmyUrl(
             rawUrl,
             session
-              ? { jwt: session.jwt, instanceHost: session.instanceHost }
+              ? {
+                  jwt: session.jwt,
+                  instanceHost: session.instanceHost,
+                  platform: session.platform,
+                }
               : undefined
           );
           return jsonRes(
@@ -533,7 +597,8 @@ export async function handleLemmyApiRequest(
           try {
             const siteData = await fetchAuthenticatedUserSite(
               session.instanceHost,
-              session.jwt
+              session.jwt,
+              session.platform
             );
             const nextShowNsfw = Boolean(siteData.user.showNsfw);
             const cookiesMap = parseCookieHeader(request.headers.get("cookie"));
@@ -546,6 +611,7 @@ export async function handleLemmyApiRequest(
                 userId: siteData.user.id,
                 avatar: siteData.user.avatar,
                 showNsfw: nextShowNsfw,
+                platform: siteData.user.platform ?? session.platform,
               });
               return jsonRes(siteData, { setCookies });
             }
@@ -620,13 +686,14 @@ export async function handleLemmyApiRequest(
           password?: string;
           instanceHost?: string;
           totpToken?: string;
+          platform?: FediversePlatform;
         };
 
         const rawIdentifier = body.usernameOrEmail?.trim() ?? "";
         const password = body.password ?? "";
         if (!rawIdentifier || !password) {
           return jsonRes(
-            { error: "Email and password are required." },
+            { error: "Username/email and password are required." },
             { status: 400 }
           );
         }
@@ -634,12 +701,16 @@ export async function handleLemmyApiRequest(
         const resolved = resolveLoginTargets({
           rawIdentifier,
           customHost: body.instanceHost,
+          platform:
+            body.platform === "piefed" || body.platform === "lemmy"
+              ? body.platform
+              : undefined,
         });
         if (!resolved.ok) {
           return jsonRes({ error: resolved.error }, { status: 400 });
         }
 
-        const { loginIdentifier, candidateHosts } = resolved;
+        const { loginIdentifier, candidateHosts, platform } = resolved;
 
         const results = await Promise.all(
           candidateHosts.map(async (host) => {
@@ -649,6 +720,7 @@ export async function handleLemmyApiRequest(
                 usernameOrEmail: loginIdentifier,
                 password,
                 totpToken: body.totpToken?.trim() || undefined,
+                platform,
               });
               return { ok: true as const, host, res };
             } catch (error) {
@@ -680,6 +752,7 @@ export async function handleLemmyApiRequest(
             userId: winner.res.user.id,
             avatar: winner.res.user.avatar,
             showNsfw: Boolean(winner.res.user.showNsfw),
+            platform: winner.res.user.platform,
           });
           return jsonRes(
             {
@@ -701,6 +774,7 @@ export async function handleLemmyApiRequest(
                 userId: s.res.user.id,
                 avatar: s.res.user.avatar,
                 showNsfw: Boolean(s.res.user.showNsfw),
+                platform: s.res.user.platform,
               }),
               user: s.res.user,
               subscribedCount: s.res.subscribedCommunities.length,
@@ -843,7 +917,8 @@ export async function handleLemmyApiRequest(
 
         const siteData = await fetchAuthenticatedUserSite(
           payload.instanceHost,
-          payload.jwt
+          payload.jwt,
+          payload.platform
         );
         const { setCookies } = buildSetSessionCookieHeaders({
           jwt: payload.jwt,
@@ -852,6 +927,7 @@ export async function handleLemmyApiRequest(
           userId: siteData.user.id,
           avatar: siteData.user.avatar,
           showNsfw: Boolean(siteData.user.showNsfw),
+          platform: siteData.user.platform ?? payload.platform,
         });
         return jsonRes(siteData, { setCookies });
       } catch {
@@ -865,7 +941,11 @@ export async function handleLemmyApiRequest(
     if (subPath === "auth/session" && method === "POST") {
       try {
         const body = (await request.json()) as {
-          accounts?: Array<{ instanceHost?: string; jwt?: string }>;
+          accounts?: Array<{
+            instanceHost?: string;
+            jwt?: string;
+            platform?: FediversePlatform;
+          }>;
         };
         const rawAccounts = Array.isArray(body.accounts) ? body.accounts : [];
         if (rawAccounts.length === 0 || rawAccounts.length > 10) {
@@ -875,7 +955,10 @@ export async function handleLemmyApiRequest(
           );
         }
 
-        const deduped = new Map<string, string>();
+        const deduped = new Map<
+          string,
+          { jwt: string; platform?: FediversePlatform }
+        >();
         for (const item of rawAccounts) {
           const host = normalizeCustomHost(item.instanceHost);
           const jwt = item.jwt?.trim() ?? "";
@@ -889,14 +972,24 @@ export async function handleLemmyApiRequest(
             );
           }
           if (!deduped.has(host)) {
-            deduped.set(host, jwt);
+            deduped.set(host, {
+              jwt,
+              platform:
+                item.platform === "piefed" || item.platform === "lemmy"
+                  ? item.platform
+                  : undefined,
+            });
           }
         }
 
         const verified = await Promise.allSettled(
-          Array.from(deduped.entries()).map(async ([host, jwt]) => {
-            const siteData = await fetchAuthenticatedUserSite(host, jwt);
-            return { host, jwt, ...siteData };
+          Array.from(deduped.entries()).map(async ([host, entry]) => {
+            const siteData = await fetchAuthenticatedUserSite(
+              host,
+              entry.jwt,
+              entry.platform
+            );
+            return { host, jwt: entry.jwt, ...siteData };
           })
         );
 
@@ -926,6 +1019,7 @@ export async function handleLemmyApiRequest(
             userId: winner.user.id,
             avatar: winner.user.avatar,
             showNsfw: Boolean(winner.user.showNsfw),
+            platform: winner.user.platform,
           });
           return jsonRes(
             {
@@ -947,6 +1041,7 @@ export async function handleLemmyApiRequest(
                 userId: s.user.id,
                 avatar: s.user.avatar,
                 showNsfw: Boolean(s.user.showNsfw),
+                platform: s.user.platform,
               }),
               user: s.user,
               subscribedCount: s.subscribedCommunities.length,
@@ -984,6 +1079,7 @@ export async function handleLemmyApiRequest(
           jwt: session.jwt,
           showNsfw: body.showNsfw,
           blurNsfw: body.blurNsfw,
+          platform: session.platform,
         });
         invalidateAuthReadCache(session.jwt);
 
@@ -995,6 +1091,7 @@ export async function handleLemmyApiRequest(
             userId: siteData.user.id,
             avatar: siteData.user.avatar,
             showNsfw: Boolean(siteData.user.showNsfw),
+            platform: siteData.user.platform ?? session.platform,
           });
           return jsonRes(siteData, { setCookies });
         }
@@ -1044,6 +1141,7 @@ export async function handleLemmyApiRequest(
           apId: typeof body.apId === "string" ? body.apId : undefined,
           sourceHost:
             typeof body.sourceHost === "string" ? body.sourceHost : undefined,
+          platform: session.platform,
         });
         invalidateAuthReadCache(session.jwt);
         return jsonRes(result);
@@ -1097,6 +1195,7 @@ export async function handleLemmyApiRequest(
               typeof body.parentApId === "string" ? body.parentApId : undefined,
             sourceHost:
               typeof body.sourceHost === "string" ? body.sourceHost : undefined,
+            platform: session.platform,
           });
           invalidateAuthReadCache(session.jwt);
           return jsonRes({ comment });
@@ -1139,6 +1238,7 @@ export async function handleLemmyApiRequest(
             apId: typeof body.apId === "string" ? body.apId : undefined,
             sourceHost:
               typeof body.sourceHost === "string" ? body.sourceHost : undefined,
+            platform: session.platform,
           });
           invalidateAuthReadCache(session.jwt);
           return jsonRes({ comment });
@@ -1175,6 +1275,7 @@ export async function handleLemmyApiRequest(
             apId: typeof body.apId === "string" ? body.apId : undefined,
             sourceHost:
               typeof body.sourceHost === "string" ? body.sourceHost : undefined,
+            platform: session.platform,
           });
           invalidateAuthReadCache(session.jwt);
           return jsonRes({ comment });
@@ -1242,6 +1343,7 @@ export async function handleLemmyApiRequest(
           body: textBody || undefined,
           url: postUrl || undefined,
           nsfw: Boolean(body.nsfw),
+          platform: session.platform,
         });
         invalidateAuthReadCache(session.jwt);
         return jsonRes({ post }, { status: 201 });
@@ -1306,6 +1408,7 @@ export async function handleLemmyApiRequest(
             apId: typeof body.apId === "string" ? body.apId : undefined,
             sourceHost:
               typeof body.sourceHost === "string" ? body.sourceHost : undefined,
+            platform: session.platform,
           });
           invalidateAuthReadCache(session.jwt);
           return jsonRes({ post });
@@ -1340,6 +1443,7 @@ export async function handleLemmyApiRequest(
             apId: typeof body.apId === "string" ? body.apId : undefined,
             sourceHost:
               typeof body.sourceHost === "string" ? body.sourceHost : undefined,
+            platform: session.platform,
           });
           invalidateAuthReadCache(session.jwt);
           return jsonRes({ deleted: true, postId });
@@ -1376,6 +1480,7 @@ export async function handleLemmyApiRequest(
                 jwt: session.jwt,
                 lemmyName,
                 follow: true,
+                platform: session.platform,
               })
             )
           );
@@ -1399,6 +1504,7 @@ export async function handleLemmyApiRequest(
           jwt: session.jwt,
           lemmyName,
           follow: Boolean(body.follow),
+          platform: session.platform,
         });
         invalidateAuthReadCache(session.jwt);
         return jsonRes({ community, follow: Boolean(body.follow) });
@@ -1445,6 +1551,7 @@ export async function handleLemmyApiRequest(
           jwt: session.jwt,
           file,
           filename: file.name || "upload.png",
+          platform: session.platform,
         });
         return jsonRes({ url: uploaded.url });
       } catch (error) {

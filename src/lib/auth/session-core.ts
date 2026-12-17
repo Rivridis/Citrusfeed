@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import type { FediversePlatform } from "@/lib/fediverse/platform";
 
 export const SESSION_COOKIE_NAME = "citrusfeed_session";
 export const SESSION_HINT_COOKIE_NAME = "citrusfeed_has_session";
@@ -11,6 +12,7 @@ export interface AuthSession {
   userId: number;
   avatar?: string;
   showNsfw?: boolean;
+  platform?: FediversePlatform;
   expiresAt: number;
 }
 
@@ -181,6 +183,7 @@ interface PendingSelectionPayload {
   userId: number;
   avatar?: string;
   showNsfw?: boolean;
+  platform?: FediversePlatform;
   expiresAt: number;
 }
 
@@ -230,6 +233,7 @@ export function decryptPendingSelection(
       userId: parsed.userId,
       avatar: parsed.avatar,
       showNsfw: parsed.showNsfw,
+      platform: parsed.platform,
     };
   } catch {
     return null;

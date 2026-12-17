@@ -34,6 +34,7 @@ export async function POST(request: NextRequest) {
             jwt: session.jwt,
             lemmyName,
             follow: true,
+            platform: session.platform,
           })
         )
       );
@@ -60,6 +61,7 @@ export async function POST(request: NextRequest) {
       jwt: session.jwt,
       lemmyName,
       follow: Boolean(body.follow),
+      platform: session.platform,
     });
     invalidateAuthReadCache(session.jwt);
 

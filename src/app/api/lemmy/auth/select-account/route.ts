@@ -21,7 +21,8 @@ export async function POST(request: NextRequest) {
 
     const siteData = await fetchAuthenticatedUserSite(
       payload.instanceHost,
-      payload.jwt
+      payload.jwt,
+      payload.platform
     );
 
     await setSessionCookie({
@@ -31,6 +32,7 @@ export async function POST(request: NextRequest) {
       userId: siteData.user.id,
       avatar: siteData.user.avatar,
       showNsfw: Boolean(siteData.user.showNsfw),
+      platform: siteData.user.platform ?? payload.platform,
     });
 
     return NextResponse.json(siteData);

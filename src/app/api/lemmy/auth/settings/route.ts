@@ -23,6 +23,7 @@ export async function POST(request: NextRequest) {
       jwt: session.jwt,
       showNsfw: body.showNsfw,
       blurNsfw: body.blurNsfw,
+      platform: session.platform,
     });
     invalidateAuthReadCache(session.jwt);
 
@@ -34,6 +35,7 @@ export async function POST(request: NextRequest) {
         userId: siteData.user.id,
         avatar: siteData.user.avatar,
         showNsfw: Boolean(siteData.user.showNsfw),
+        platform: siteData.user.platform ?? session.platform,
       });
     }
 

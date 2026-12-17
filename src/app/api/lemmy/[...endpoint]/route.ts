@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
+import { isAllowedInstanceHost } from "@/config/instances";
 import { getSession, SESSION_COOKIE_NAME } from "@/lib/auth/session";
+import { normalizeCustomHost } from "@/lib/lemmy/auth-shared";
 import {
   getCommunityDetail,
   getFeedPosts,
@@ -94,7 +96,11 @@ export async function GET(
           limit: Math.min(30, Number(sp.get("limit") ?? 20) || 20),
           includeNsfw,
           auth: session
-            ? { jwt: session.jwt, instanceHost: session.instanceHost }
+            ? {
+                jwt: session.jwt,
+                instanceHost: session.instanceHost,
+                platform: session.platform,
+              }
             : undefined,
         });
         const isPrivate =
@@ -124,7 +130,11 @@ export async function GET(
           pageCursor: sp.get("cursor") ?? undefined,
           includeNsfw,
           auth: session
-            ? { jwt: session.jwt, instanceHost: session.instanceHost }
+            ? {
+                jwt: session.jwt,
+                instanceHost: session.instanceHost,
+                platform: session.platform,
+              }
             : undefined,
         });
         const isPrivate = Boolean(session) || explicitAuthFlag || includeNsfw;
@@ -141,12 +151,22 @@ export async function GET(
             { status: 400 }
           );
         }
+        const rawHost = normalizeCustomHost(sp.get("host") ?? undefined);
+        const host =
+          rawHost && isAllowedInstanceHost(rawHost) ? rawHost : undefined;
+        const apId = sp.get("ap")?.trim() || undefined;
         const session = hasSessionCookie ? await getSession() : null;
         const data = await getPostDetail({
           postId,
           commentSort: parseCommentSort(sp.get("sort")),
+          host,
+          apId,
           auth: session
-            ? { jwt: session.jwt, instanceHost: session.instanceHost }
+            ? {
+                jwt: session.jwt,
+                instanceHost: session.instanceHost,
+                platform: session.platform,
+              }
             : undefined,
         });
         const isPrivate = Boolean(session) || explicitAuthFlag;
@@ -163,17 +183,37 @@ export async function GET(
             { status: 400 }
           );
         }
-        const data = await getCommunityDetail(slug);
+        const session = hasSessionCookie ? await getSession() : null;
+        const data = await getCommunityDetail(
+          slug,
+          session
+            ? {
+                jwt: session.jwt,
+                instanceHost: session.instanceHost,
+                platform: session.platform,
+              }
+            : undefined
+        );
         return NextResponse.json(data, {
-          headers: cacheHeaders(false, 120, 300),
+          headers: cacheHeaders(Boolean(session) || explicitAuthFlag, 120, 300),
         });
       }
 
       case "communities/popular": {
-        const data = await getPopularCommunities(12);
+        const session = hasSessionCookie ? await getSession() : null;
+        const data = await getPopularCommunities(
+          12,
+          session
+            ? {
+                jwt: session.jwt,
+                instanceHost: session.instanceHost,
+                platform: session.platform,
+              }
+            : undefined
+        );
         return NextResponse.json(
           { communities: data },
-          { headers: cacheHeaders(false, 300, 900) }
+          { headers: cacheHeaders(Boolean(session), 300, 900) }
         );
       }
 
@@ -193,7 +233,11 @@ export async function GET(
           page,
           includeNsfw,
           auth: session
-            ? { jwt: session.jwt, instanceHost: session.instanceHost }
+            ? {
+                jwt: session.jwt,
+                instanceHost: session.instanceHost,
+                platform: session.platform,
+              }
             : undefined,
         });
         const isPrivate = Boolean(session) || explicitAuthFlag || includeNsfw;

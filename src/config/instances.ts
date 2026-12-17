@@ -17,6 +17,29 @@ export const SIGNUP_INSTANCES: SignupInstanceConfig[] = [
   },
 ];
 
+export const PIEFED_INSTANCES: SignupInstanceConfig[] = [
+  {
+    host: "piefed.social",
+    label: "piefed.social",
+    description: "Flagship PieFed instance",
+  },
+  {
+    host: "piefed.zip",
+    label: "piefed.zip",
+    description: "Active general PieFed community server",
+  },
+  {
+    host: "piefed.ca",
+    label: "piefed.ca",
+    description: "Canadian PieFed community instance",
+  },
+  {
+    host: "piefed.europe.pub",
+    label: "piefed.europe.pub",
+    description: "European PieFed server",
+  },
+];
+
 const SUPPORTED_HOST_SET = new Set(SIGNUP_INSTANCES.map((i) => i.host));
 
 export function isAllowedInstanceHost(host: string): boolean {

@@ -16,7 +16,8 @@ import {
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { MarkdownContent } from "@/components/common/MarkdownContent";
-import { SIGNUP_INSTANCES } from "@/config/instances";
+import { PIEFED_INSTANCES, SIGNUP_INSTANCES } from "@/config/instances";
+import { DEFAULT_PIEFED_HOST, type FediversePlatform } from "@/lib/fediverse/platform";
 import type {
   PublicUserProfile,
   SignupInstanceMetadata,
@@ -47,8 +48,10 @@ export function AuthModal() {
   } = useAuthStore();
 
   // Login state
+  const [loginPlatform, setLoginPlatform] = useState<FediversePlatform>("lemmy");
   const [loginId, setLoginId] = useState<string | null>(null);
   const [loginPassword, setLoginPassword] = useState("");
+  const [pieFedServer, setPieFedServer] = useState(DEFAULT_PIEFED_HOST);
   const [showCustomServer, setShowCustomServer] = useState(false);
   const [customServer, setCustomServer] = useState("");
   const [totpHost, setTotpHost] = useState<string | undefined>(undefined);
@@ -218,13 +221,23 @@ export function AuthModal() {
 
     const rawIdentifier = effectiveLoginId.trim();
     if (!rawIdentifier || !loginPassword) {
-      setLoginError("Email and password are required.");
+      setLoginError(
+        loginPlatform === "piefed"
+          ? "Username and password are required."
+          : "Email and password are required."
+      );
       return;
     }
 
+    const activeCustomHost =
+      loginPlatform === "piefed"
+        ? pieFedServer.trim() || DEFAULT_PIEFED_HOST
+        : customServer.trim() || totpHost || undefined;
+
     const resolved = resolveLoginTargets({
       rawIdentifier,
-      customHost: customServer.trim() || totpHost || undefined,
+      customHost: activeCustomHost,
+      platform: loginPlatform === "piefed" ? "piefed" : undefined,
     });
     if (!resolved.ok) {
       setLoginError(resolved.error);
@@ -235,6 +248,9 @@ export function AuthModal() {
     setLoginLoading(true);
 
     try {
+      const targetPlatform =
+        resolved.platform ?? (loginPlatform === "piefed" ? "piefed" : undefined);
+
       const directResults = await Promise.all(
         resolved.candidateHosts.map((host) =>
           directLoginOnHost({
@@ -242,7 +258,10 @@ export function AuthModal() {
             usernameOrEmail: resolved.loginIdentifier,
             password: loginPassword,
             totpToken:
-              needsTotp && totpToken.trim() ? totpToken.trim() : undefined,
+              targetPlatform !== "piefed" && needsTotp && totpToken.trim()
+                ? totpToken.trim()
+                : undefined,
+            platform: targetPlatform,
           })
         )
       );
@@ -261,6 +280,7 @@ export function AuthModal() {
             accounts: directSuccesses.map((s) => ({
               instanceHost: s.host,
               jwt: s.jwt,
+              platform: s.platform,
             })),
           }),
         });
@@ -291,7 +311,7 @@ export function AuthModal() {
         const fallbackHost =
           corsBlockedHosts.length === 1
             ? corsBlockedHosts[0]
-            : customServer.trim() || totpHost || undefined;
+            : activeCustomHost;
 
         const res = await fetch("/api/lemmy/auth/login", {
           method: "POST",
@@ -303,7 +323,8 @@ export function AuthModal() {
                 : rawIdentifier,
             password: loginPassword,
             ...(fallbackHost ? { instanceHost: fallbackHost } : {}),
-            ...(needsTotp && totpToken.trim()
+            ...(targetPlatform ? { platform: targetPlatform } : {}),
+            ...(targetPlatform !== "piefed" && needsTotp && totpToken.trim()
               ? { totpToken: totpToken.trim() }
               : {}),
           }),
@@ -647,13 +668,95 @@ export function AuthModal() {
               </div>
             ) : (
               <form onSubmit={handleLoginSubmit} noValidate className="space-y-4">
+              {/* Account Platform Switcher (Lemmy default + PieFed option) */}
+              <div
+                role="group"
+                aria-label="Account platform"
+                className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-[var(--bg-subtle)] text-xs font-semibold"
+              >
+                <button
+                  type="button"
+                  aria-pressed={loginPlatform === "lemmy"}
+                  onClick={() => {
+                    setLoginPlatform("lemmy");
+                    setLoginError(null);
+                    setCooldownSeconds(0);
+                  }}
+                  className={cn(
+                    "py-1.5 rounded-lg transition-all cursor-pointer",
+                    loginPlatform === "lemmy"
+                      ? "bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-sm"
+                      : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                  )}
+                >
+                  Lemmy
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={loginPlatform === "piefed"}
+                  onClick={() => {
+                    setLoginPlatform("piefed");
+                    setLoginError(null);
+                    setCooldownSeconds(0);
+                    setNeedsTotp(false);
+                    setTotpHost(undefined);
+                    setTotpToken("");
+                  }}
+                  className={cn(
+                    "py-1.5 rounded-lg transition-all cursor-pointer",
+                    loginPlatform === "piefed"
+                      ? "bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-sm"
+                      : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                  )}
+                >
+                  PieFed
+                </button>
+              </div>
+
+              {loginPlatform === "piefed" && (
+                <div>
+                  <label
+                    htmlFor="citrusfeed-piefed-server"
+                    className="block text-xs font-semibold text-[var(--text-secondary)] mb-1.5"
+                  >
+                    PieFed Server
+                  </label>
+                  <input
+                    id="citrusfeed-piefed-server"
+                    type="text"
+                    list="citrusfeed-piefed-servers"
+                    value={pieFedServer}
+                    onChange={(e) => {
+                      setPieFedServer(e.target.value);
+                      setLoginError(null);
+                      setCooldownSeconds(0);
+                    }}
+                    placeholder="piefed.social"
+                    className="w-full h-11 px-4 rounded-2xl bg-[var(--bg-subtle)] border border-transparent focus:border-[var(--border-strong)] focus:bg-[var(--bg-surface)] text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]/40 transition-all"
+                  />
+                  <datalist id="citrusfeed-piefed-servers">
+                    {PIEFED_INSTANCES.map((inst) => (
+                      <option key={inst.host} value={inst.host} />
+                    ))}
+                  </datalist>
+                </div>
+              )}
+
               <div>
                 <label className="block text-xs font-semibold text-[var(--text-secondary)] mb-1.5">
-                  {customServer.trim() ? "Email or Username" : "Email"}
+                  {loginPlatform === "piefed"
+                    ? "Username"
+                    : customServer.trim()
+                      ? "Email or Username"
+                      : "Email"}
                 </label>
                 <input
                   type="text"
-                  inputMode={customServer.trim() ? "text" : "email"}
+                  inputMode={
+                    loginPlatform === "piefed" || customServer.trim()
+                      ? "text"
+                      : "email"
+                  }
                   required
                   value={effectiveLoginId}
                   onChange={(e) => {
@@ -663,11 +766,13 @@ export function AuthModal() {
                     setTotpToken("");
                   }}
                   placeholder={
-                    customServer.trim()
-                      ? "you@example.com or username"
-                      : "you@example.com"
+                    loginPlatform === "piefed"
+                      ? "username or user@piefed.social"
+                      : customServer.trim()
+                        ? "you@example.com or username"
+                        : "you@example.com"
                   }
-                  autoComplete="email"
+                  autoComplete={loginPlatform === "piefed" ? "username" : "email"}
                   className="w-full h-11 px-4 rounded-2xl bg-[var(--bg-subtle)] border border-transparent focus:border-[var(--border-strong)] focus:bg-[var(--bg-surface)] text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]/40 transition-all"
                 />
               </div>
@@ -701,7 +806,7 @@ export function AuthModal() {
                 </div>
               </div>
 
-              {needsTotp && (
+              {loginPlatform === "lemmy" && needsTotp && (
                 <div>
                   <label className="block text-xs font-semibold text-[var(--text-secondary)] mb-1.5">
                     2FA Authenticator Code
@@ -717,7 +822,8 @@ export function AuthModal() {
                 </div>
               )}
 
-              {/* Subtle Power-User Editable Server Option */}
+              {loginPlatform === "lemmy" && (
+              /* Subtle Power-User Editable Server Option */
               <div className="pt-0.5">
                 <button
                   type="button"
@@ -769,6 +875,7 @@ export function AuthModal() {
                   </div>
                 )}
               </div>
+              )}
 
               {loginError && (
                 <div
@@ -788,20 +895,24 @@ export function AuthModal() {
                 <span>
                   {cooldownSeconds > 0
                     ? `Try again in ${cooldownSeconds}s`
-                    : "Log In"}
+                    : loginPlatform === "piefed"
+                      ? "Log In with PieFed"
+                      : "Log In"}
                 </span>
               </button>
 
-              <p className="text-center text-xs text-[var(--text-secondary)] pt-1">
-                New to Citrusfeed?{" "}
-                <button
-                  type="button"
-                  onClick={() => openSignup()}
-                  className="font-bold text-[var(--accent)] hover:underline cursor-pointer"
-                >
-                  Sign Up
-                </button>
-              </p>
+              {loginPlatform === "lemmy" && (
+                <p className="text-center text-xs text-[var(--text-secondary)] pt-1">
+                  New to Citrusfeed?{" "}
+                  <button
+                    type="button"
+                    onClick={() => openSignup()}
+                    className="font-bold text-[var(--accent)] hover:underline cursor-pointer"
+                  >
+                    Sign Up
+                  </button>
+                </p>
+              )}
             </form>
             )
           ) : pendingResult ? (

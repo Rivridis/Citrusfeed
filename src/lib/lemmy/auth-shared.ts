@@ -3,6 +3,11 @@ import {
   parseLoginIdentifier,
   SIGNUP_INSTANCES,
 } from "@/config/instances";
+import {
+  DEFAULT_PIEFED_HOST,
+  type FediversePlatform,
+  KNOWN_PIEFED_HOSTS,
+} from "@/lib/fediverse/platform";
 
 const SUPPORTED_HOST_SET = new Set(
   SIGNUP_INSTANCES.map((inst) => inst.host.toLowerCase())
@@ -33,11 +38,37 @@ export function normalizeCustomHost(raw?: string): string | undefined {
 export function resolveLoginTargets(params: {
   rawIdentifier: string;
   customHost?: string;
+  platform?: FediversePlatform;
 }):
-  | { ok: true; loginIdentifier: string; candidateHosts: string[] }
+  | {
+      ok: true;
+      loginIdentifier: string;
+      candidateHosts: string[];
+      platform?: FediversePlatform;
+    }
   | { ok: false; error: string } {
   const rawIdentifier = params.rawIdentifier.trim();
   const customHost = normalizeCustomHost(params.customHost);
+
+  if (params.platform === "piefed") {
+    const effectiveHost = customHost || DEFAULT_PIEFED_HOST;
+    if (!isAllowedInstanceHost(effectiveHost)) {
+      return {
+        ok: false,
+        error: "Please enter a valid PieFed server domain (e.g. piefed.social).",
+      };
+    }
+    const parsed = parseLoginIdentifier(rawIdentifier, effectiveHost);
+    const localUsername = parsed.usernameOrEmail.replace(/^@/, "");
+    const atIdx = localUsername.indexOf("@");
+    return {
+      ok: true,
+      loginIdentifier:
+        atIdx > 0 ? localUsername.slice(0, atIdx) : localUsername,
+      candidateHosts: [parsed.instanceHost],
+      platform: "piefed",
+    };
+  }
 
   if (customHost) {
     if (!isAllowedInstanceHost(customHost)) {
@@ -79,12 +110,18 @@ export function resolveLoginTargets(params: {
   if (atIndex > 0) {
     const localPart = rawIdentifier.slice(0, atIndex).trim();
     const domainPart = rawIdentifier.slice(atIndex + 1).trim().toLowerCase();
-    // If the domain matches one of our known Lemmy signup hubs, target only that host
-    if (localPart && SUPPORTED_HOST_SET.has(domainPart)) {
+    // If the domain matches one of our known Lemmy or PieFed hubs, target only that host
+    if (
+      localPart &&
+      (SUPPORTED_HOST_SET.has(domainPart) || KNOWN_PIEFED_HOSTS.has(domainPart))
+    ) {
       return {
         ok: true,
         loginIdentifier: localPart,
         candidateHosts: [domainPart],
+        ...(KNOWN_PIEFED_HOSTS.has(domainPart)
+          ? { platform: "piefed" as const }
+          : {}),
       };
     }
   }

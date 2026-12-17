@@ -4,6 +4,25 @@ import {
   isAllowedInstanceHost,
 } from "@/config/instances";
 import {
+  detectInstancePlatform,
+  detectPlatformSync,
+  type FediversePlatform,
+} from "@/lib/fediverse/platform";
+import {
+  createPieFedComment,
+  createPieFedPost,
+  deletePieFedComment,
+  deletePieFedPost,
+  editPieFedComment,
+  editPieFedPost,
+  fetchAuthenticatedPieFedSite,
+  followPieFedCommunity,
+  loginToPieFedInstance,
+  updatePieFedNsfwSettings,
+  uploadImageToPieFedInstance,
+  votePieFedOnInstance,
+} from "@/lib/piefed/api";
+import {
   formatRateLimitMessage,
   friendlyLemmyError,
   parseLemmyResponseBody,
@@ -38,6 +57,7 @@ export interface PublicUserProfile {
   fullHandle: string;
   showNsfw?: boolean;
   blurNsfw?: boolean;
+  platform?: FediversePlatform;
 }
 
 export interface SubscribedCommunitySummary {
@@ -229,7 +249,8 @@ export function invalidateUserSiteCache(instanceHost: string, jwt: string): void
 
 export async function fetchAuthenticatedUserSite(
   instanceHost: string,
-  jwt: string
+  jwt: string,
+  platform?: FediversePlatform
 ): Promise<CachedSiteResult> {
   const key = userSiteCacheKey(instanceHost, jwt);
   const now = Date.now();
@@ -239,6 +260,12 @@ export async function fetchAuthenticatedUserSite(
   }
 
   const promise = (async (): Promise<CachedSiteResult> => {
+    const resolvedPlatform =
+      platform ?? (await detectInstancePlatform(instanceHost));
+    if (resolvedPlatform === "piefed") {
+      return fetchAuthenticatedPieFedSite(instanceHost, jwt);
+    }
+
     const res = await lemmyJsonFetch<RawSiteResponse>(instanceHost, "site", {
       method: "GET",
       headers: { Authorization: `Bearer ${jwt}` },
@@ -281,6 +308,7 @@ export async function fetchAuthenticatedUserSite(
         fullHandle: `${cleanName}@${instanceHost}`,
         showNsfw: localUser?.show_nsfw ?? false,
         blurNsfw: localUser?.blur_nsfw ?? true,
+        platform: "lemmy",
       },
       subscribedCommunities,
     };
@@ -303,10 +331,23 @@ export async function updateUserNsfwSettings(params: {
   jwt: string;
   showNsfw?: boolean;
   blurNsfw?: boolean;
+  platform?: FediversePlatform;
 }): Promise<{
   user: PublicUserProfile;
   subscribedCommunities: SubscribedCommunitySummary[];
 }> {
+  const effectivePlatform =
+    params.platform ?? detectPlatformSync(params.instanceHost) ?? "lemmy";
+  if (effectivePlatform === "piefed") {
+    await updatePieFedNsfwSettings({
+      instanceHost: params.instanceHost,
+      jwt: params.jwt,
+      showNsfw: Boolean(params.showNsfw),
+    });
+    invalidateUserSiteCache(params.instanceHost, params.jwt);
+    return fetchAuthenticatedUserSite(params.instanceHost, params.jwt, "piefed");
+  }
+
   const res = await lemmyJsonFetch<Record<string, unknown>>(
     params.instanceHost,
     "user/save_user_settings",
@@ -339,11 +380,22 @@ export async function loginToInstance(params: {
   usernameOrEmail: string;
   password: string;
   totpToken?: string;
+  platform?: FediversePlatform;
 }): Promise<{
   jwt: string;
   user: PublicUserProfile;
   subscribedCommunities: SubscribedCommunitySummary[];
 }> {
+  const resolvedPlatform =
+    params.platform ?? (await detectInstancePlatform(params.instanceHost));
+  if (resolvedPlatform === "piefed") {
+    return loginToPieFedInstance({
+      instanceHost: params.instanceHost,
+      username: params.usernameOrEmail,
+      password: params.password,
+    });
+  }
+
   const res = await lemmyJsonFetch<RawAuthResponse>(
     params.instanceHost,
     "user/login",
@@ -392,7 +444,8 @@ export async function loginToInstance(params: {
 
   const siteData = await fetchAuthenticatedUserSite(
     params.instanceHost,
-    res.data.jwt
+    res.data.jwt,
+    "lemmy"
   );
 
   return {
@@ -515,8 +568,22 @@ export async function followCommunityOnInstance(params: {
   jwt: string;
   lemmyName: string;
   follow: boolean;
+  platform?: FediversePlatform;
 }): Promise<SubscribedCommunitySummary> {
   const { instanceHost, jwt, lemmyName, follow } = params;
+  const effectivePlatform =
+    params.platform ?? detectPlatformSync(instanceHost) ?? "lemmy";
+  if (effectivePlatform === "piefed") {
+    const summary = await followPieFedCommunity({
+      instanceHost,
+      jwt,
+      lemmyName,
+      follow,
+    });
+    invalidateUserSiteCache(instanceHost, jwt);
+    return summary;
+  }
+
   const authHeader = { Authorization: `Bearer ${jwt}` };
   const localCommunity = await resolveLocalCommunity({
     instanceHost,
@@ -623,8 +690,23 @@ export async function voteOnInstance(params: {
   score: -1 | 0 | 1;
   apId?: string;
   sourceHost?: string;
+  platform?: FediversePlatform;
 }): Promise<{ score: number; myVote: -1 | 0 | 1 }> {
   const { instanceHost, jwt, kind, id, score, apId, sourceHost } = params;
+  const effectivePlatform =
+    params.platform ?? detectPlatformSync(instanceHost) ?? "lemmy";
+  if (effectivePlatform === "piefed") {
+    return votePieFedOnInstance({
+      instanceHost,
+      jwt,
+      kind,
+      id,
+      score,
+      apId,
+      sourceHost,
+    });
+  }
+
   const localId = await resolveLocalObjectId({
     instanceHost,
     jwt,
@@ -684,6 +766,7 @@ export async function createCommentOnInstance(params: {
   postApId?: string;
   parentApId?: string;
   sourceHost?: string;
+  platform?: FediversePlatform;
 }): Promise<CommentNode> {
   const {
     instanceHost,
@@ -695,6 +778,20 @@ export async function createCommentOnInstance(params: {
     parentApId,
     sourceHost,
   } = params;
+  const effectivePlatform =
+    params.platform ?? detectPlatformSync(instanceHost) ?? "lemmy";
+  if (effectivePlatform === "piefed") {
+    return createPieFedComment({
+      instanceHost,
+      jwt,
+      postId,
+      parentId,
+      content,
+      postApId,
+      parentApId,
+      sourceHost,
+    });
+  }
 
   const localPostId = await resolveLocalObjectId({
     instanceHost,
@@ -750,8 +847,22 @@ export async function editCommentOnInstance(params: {
   content: string;
   apId?: string;
   sourceHost?: string;
+  platform?: FediversePlatform;
 }): Promise<CommentNode> {
   const { instanceHost, jwt, commentId, content, apId, sourceHost } = params;
+  const effectivePlatform =
+    params.platform ?? detectPlatformSync(instanceHost) ?? "lemmy";
+  if (effectivePlatform === "piefed") {
+    return editPieFedComment({
+      instanceHost,
+      jwt,
+      commentId,
+      content,
+      apId,
+      sourceHost,
+    });
+  }
+
   const localCommentId = await resolveLocalObjectId({
     instanceHost,
     jwt,
@@ -793,8 +904,21 @@ export async function deleteCommentOnInstance(params: {
   commentId: number;
   apId?: string;
   sourceHost?: string;
+  platform?: FediversePlatform;
 }): Promise<CommentNode> {
   const { instanceHost, jwt, commentId, apId, sourceHost } = params;
+  const effectivePlatform =
+    params.platform ?? detectPlatformSync(instanceHost) ?? "lemmy";
+  if (effectivePlatform === "piefed") {
+    return deletePieFedComment({
+      instanceHost,
+      jwt,
+      commentId,
+      apId,
+      sourceHost,
+    });
+  }
+
   const localCommentId = await resolveLocalObjectId({
     instanceHost,
     jwt,
@@ -838,8 +962,23 @@ export async function createPostOnInstance(params: {
   body?: string;
   url?: string;
   nsfw?: boolean;
+  platform?: FediversePlatform;
 }): Promise<FeedPost> {
   const { instanceHost, jwt, lemmyName, title, body, url, nsfw } = params;
+  const effectivePlatform =
+    params.platform ?? detectPlatformSync(instanceHost) ?? "lemmy";
+  if (effectivePlatform === "piefed") {
+    return createPieFedPost({
+      instanceHost,
+      jwt,
+      lemmyName,
+      title,
+      body,
+      url,
+      nsfw,
+    });
+  }
+
   const localCommunity = await resolveLocalCommunity({
     instanceHost,
     jwt,
@@ -885,6 +1024,7 @@ export async function editPostOnInstance(params: {
   nsfw?: boolean;
   apId?: string;
   sourceHost?: string;
+  platform?: FediversePlatform;
 }): Promise<FeedPost> {
   const {
     instanceHost,
@@ -897,6 +1037,22 @@ export async function editPostOnInstance(params: {
     apId,
     sourceHost,
   } = params;
+  const effectivePlatform =
+    params.platform ?? detectPlatformSync(instanceHost) ?? "lemmy";
+  if (effectivePlatform === "piefed") {
+    return editPieFedPost({
+      instanceHost,
+      jwt,
+      postId,
+      title,
+      body,
+      url,
+      nsfw,
+      apId,
+      sourceHost,
+    });
+  }
+
   const localPostId = await resolveLocalObjectId({
     instanceHost,
     jwt,
@@ -941,8 +1097,22 @@ export async function deletePostOnInstance(params: {
   postId: number;
   apId?: string;
   sourceHost?: string;
+  platform?: FediversePlatform;
 }): Promise<void> {
   const { instanceHost, jwt, postId, apId, sourceHost } = params;
+  const effectivePlatform =
+    params.platform ?? detectPlatformSync(instanceHost) ?? "lemmy";
+  if (effectivePlatform === "piefed") {
+    await deletePieFedPost({
+      instanceHost,
+      jwt,
+      postId,
+      apId,
+      sourceHost,
+    });
+    return;
+  }
+
   const localPostId = await resolveLocalObjectId({
     instanceHost,
     jwt,
@@ -990,10 +1160,21 @@ export async function uploadImageToInstance(params: {
   jwt: string;
   file: Blob;
   filename: string;
+  platform?: FediversePlatform;
 }): Promise<{ url: string; deleteToken?: string }> {
   const cleanHost = params.instanceHost.trim().toLowerCase();
   if (!isAllowedInstanceHost(cleanHost)) {
     throw new Error("Invalid server address");
+  }
+  const effectivePlatform =
+    params.platform ?? detectPlatformSync(cleanHost) ?? "lemmy";
+  if (effectivePlatform === "piefed") {
+    return uploadImageToPieFedInstance({
+      instanceHost: cleanHost,
+      jwt: params.jwt,
+      file: params.file,
+      filename: params.filename,
+    });
   }
 
   const formData = new FormData();

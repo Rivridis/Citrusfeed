@@ -39,7 +39,11 @@ export async function GET(request: NextRequest) {
       page,
       includeNsfw,
       auth: session
-        ? { jwt: session.jwt, instanceHost: session.instanceHost }
+        ? {
+            jwt: session.jwt,
+            instanceHost: session.instanceHost,
+            platform: session.platform,
+          }
         : undefined,
     });
     const isPrivate = Boolean(session) || explicitAuthFlag || includeNsfw;

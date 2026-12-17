@@ -3,6 +3,7 @@ import {
   encryptPendingSelection,
   setSessionCookie,
 } from "@/lib/auth/session";
+import type { FediversePlatform } from "@/lib/fediverse/platform";
 import { loginToInstance } from "@/lib/lemmy/auth-api";
 import {
   pickPrioritizedLoginFailure,
@@ -16,13 +17,14 @@ export async function POST(request: NextRequest) {
       password?: string;
       instanceHost?: string;
       totpToken?: string;
+      platform?: FediversePlatform;
     };
 
     const rawIdentifier = body.usernameOrEmail?.trim() ?? "";
     const password = body.password ?? "";
     if (!rawIdentifier || !password) {
       return NextResponse.json(
-        { error: "Email and password are required." },
+        { error: "Username/email and password are required." },
         { status: 400 }
       );
     }
@@ -30,12 +32,13 @@ export async function POST(request: NextRequest) {
     const resolved = resolveLoginTargets({
       rawIdentifier,
       customHost: body.instanceHost,
+      platform: body.platform === "piefed" || body.platform === "lemmy" ? body.platform : undefined,
     });
     if (!resolved.ok) {
       return NextResponse.json({ error: resolved.error }, { status: 400 });
     }
 
-    const { loginIdentifier, candidateHosts } = resolved;
+    const { loginIdentifier, candidateHosts, platform } = resolved;
 
     // Check all candidate servers in parallel so we handle multi-host collisions cleanly
     const results = await Promise.all(
@@ -46,6 +49,7 @@ export async function POST(request: NextRequest) {
             usernameOrEmail: loginIdentifier,
             password,
             totpToken: body.totpToken?.trim() || undefined,
+            platform,
           });
           return { ok: true as const, host, res };
         } catch (error) {
@@ -77,6 +81,7 @@ export async function POST(request: NextRequest) {
         userId: winner.res.user.id,
         avatar: winner.res.user.avatar,
         showNsfw: Boolean(winner.res.user.showNsfw),
+        platform: winner.res.user.platform,
       });
 
       return NextResponse.json({
@@ -96,6 +101,7 @@ export async function POST(request: NextRequest) {
             userId: s.res.user.id,
             avatar: s.res.user.avatar,
             showNsfw: Boolean(s.res.user.showNsfw),
+            platform: s.res.user.platform,
           }),
           user: s.res.user,
           subscribedCount: s.res.subscribedCommunities.length,

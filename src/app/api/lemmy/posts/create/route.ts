@@ -68,6 +68,7 @@ export async function POST(request: NextRequest) {
       body: textBody || undefined,
       url: url || undefined,
       nsfw: Boolean(body.nsfw),
+      platform: session.platform,
     });
 
     invalidateAuthReadCache(session.jwt);

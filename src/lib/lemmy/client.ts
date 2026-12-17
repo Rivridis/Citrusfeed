@@ -6,11 +6,28 @@ import {
   findTopicBySlug,
 } from "@/config/topics";
 import {
+  detectInstancePlatform,
+  type FediversePlatform,
+  isLikelyNonFediverseHost,
+} from "@/lib/fediverse/platform";
+import {
+  getPieFedCommunityDetail,
+  getPieFedFeedPosts,
+  getPieFedPopularCommunities,
+  getPieFedPostDetail,
+  getPieFedTopicFeed,
+  getPieFedUserProfile,
+  resolvePieFedExternalUrl,
+  resolvePieFedLocalObjectId,
+  searchPieFedAll,
+} from "@/lib/piefed/api";
+import {
   buildCommentTree,
   dedupeCommunitiesByName,
   extractHost,
   formatAuthorHandle,
   formatCommunityHandle,
+  isDormantForSearch,
   normalizeCommunity,
   normalizePost,
   normalizeSingleComment,
@@ -200,6 +217,54 @@ interface RawPostListResponse {
   next_page?: string;
 }
 
+export interface ClientAuthContext {
+  jwt: string;
+  instanceHost: string;
+  platform?: FediversePlatform;
+}
+
+async function isPieFedAuth(auth?: ClientAuthContext): Promise<boolean> {
+  if (!auth?.instanceHost) return false;
+  if (auth.platform) return auth.platform === "piefed";
+  return (await detectInstancePlatform(auth.instanceHost)) === "piefed";
+}
+
+function parseSlugHost(slug?: string): string | undefined {
+  if (!slug || !slug.includes("~")) return undefined;
+  return slug.split("~")[1]?.trim().toLowerCase() || undefined;
+}
+
+function parseInstanceSearchQuery(
+  rawQuery: string
+): { host: string; keyword?: string } | null {
+  const trimmed = rawQuery.trim();
+  if (!trimmed) return null;
+
+  try {
+    if (/^https?:\/\//i.test(trimmed)) {
+      const parsed = new URL(trimmed);
+      const host = parsed.hostname.toLowerCase();
+      if (isAllowedInstanceHost(host)) {
+        return { host };
+      }
+    }
+  } catch {
+    // Ignore malformed URLs
+  }
+
+  const hostKeywordMatch = trimmed.match(
+    /^@?([a-z0-9.-]+\.[a-z]{2,63})(?:\s+(.+))?$/i
+  );
+  if (hostKeywordMatch) {
+    const host = hostKeywordMatch[1].toLowerCase();
+    const keyword = hostKeywordMatch[2]?.trim() || undefined;
+    if (isAllowedInstanceHost(host) && !isLikelyNonFediverseHost(host)) {
+      return { host, keyword };
+    }
+  }
+  return null;
+}
+
 export async function getFeedPosts(options: {
   listing?: FeedListing;
   sort?: FeedSort;
@@ -208,7 +273,7 @@ export async function getFeedPosts(options: {
   pageCursor?: string;
   limit?: number;
   includeNsfw?: boolean;
-  auth?: { jwt: string; instanceHost: string };
+  auth?: ClientAuthContext;
 }): Promise<FeedPage> {
   const {
     listing = "Popular",
@@ -220,6 +285,57 @@ export async function getFeedPosts(options: {
     includeNsfw = false,
     auth,
   } = options;
+
+  if (await isPieFedAuth(auth)) {
+    const pfFeed = await getPieFedFeedPosts({
+      listing,
+      sort,
+      topPeriod,
+      communitySlug,
+      pageCursor,
+      limit,
+      includeNsfw,
+      auth,
+    });
+    if (pfFeed.posts.length > 0 || !communitySlug) {
+      return pfFeed;
+    }
+    const remoteHost = parseSlugHost(communitySlug);
+    if (
+      remoteHost &&
+      remoteHost !== auth?.instanceHost.toLowerCase() &&
+      isAllowedInstanceHost(remoteHost)
+    ) {
+      const targetPlatform = await detectInstancePlatform(remoteHost);
+      if (targetPlatform === "lemmy") {
+        // Fallback to direct Lemmy community feed when PieFed instance hasn't federated it yet
+        const commShort = stripDomain(resolveCommunityParam(communitySlug));
+        const res = await fetch(
+          `https://${remoteHost}/api/v3/post/list?type_=All&sort=${encodeURIComponent(
+            resolveLemmySort(sort, topPeriod)
+          )}&community_name=${encodeURIComponent(commShort)}&show_nsfw=${
+            includeNsfw ? "true" : "false"
+          }&limit=${limit}`,
+          { signal: AbortSignal.timeout(6_000) }
+        ).catch(() => null);
+        if (res?.ok) {
+          const json = (await res.json()) as RawPostListResponse;
+          return {
+            posts: (json.posts ?? [])
+              .filter(
+                (p) =>
+                  !p.post.removed &&
+                  !p.post.deleted &&
+                  (includeNsfw || (!p.post.nsfw && !p.community.nsfw))
+              )
+              .map((p) => normalizePost(p, remoteHost)),
+            nextPage: json.next_page,
+          };
+        }
+      }
+    }
+    return pfFeed;
+  }
 
   const communityName = communitySlug
     ? resolveCommunityParam(communitySlug)
@@ -254,35 +370,64 @@ export async function getFeedPosts(options: {
     };
   }
 
-  const data = await fetchWithAuthOrGateway<RawPostListResponse>(
-    "post/list",
-    {
-      type_: communityName
-        ? "All"
-        : listing === "Popular"
-          ? !auth || auth.instanceHost === "lemmy.world"
-            ? "Local"
-            : "All"
-          : "All",
-      sort: resolveLemmySort(sort, topPeriod),
-      community_name: communityName,
-      show_nsfw: showNsfwParam,
-      page_cursor: pageCursor,
-      limit,
-    },
-    auth,
-    30,
-    10_000
-  );
+  try {
+    const data = await fetchWithAuthOrGateway<RawPostListResponse>(
+      "post/list",
+      {
+        type_: communityName
+          ? "All"
+          : listing === "Popular"
+            ? !auth || auth.instanceHost === "lemmy.world"
+              ? "Local"
+              : "All"
+            : "All",
+        sort: resolveLemmySort(sort, topPeriod),
+        community_name: communityName,
+        show_nsfw: showNsfwParam,
+        page_cursor: pageCursor,
+        limit,
+      },
+      auth,
+      30,
+      10_000
+    );
 
-  const posts = (data.posts ?? [])
-    .filter(allowPost)
-    .map((p) => normalizePost(p, sourceHost));
+    const posts = (data.posts ?? [])
+      .filter(allowPost)
+      .map((p) => normalizePost(p, sourceHost));
 
-  return {
-    posts,
-    nextPage: data.next_page,
-  };
+    if (posts.length > 0 || !communitySlug) {
+      return {
+        posts,
+        nextPage: data.next_page,
+      };
+    }
+  } catch (err) {
+    const remoteHost = parseSlugHost(communitySlug);
+    if (!remoteHost || !isAllowedInstanceHost(remoteHost)) {
+      throw err;
+    }
+  }
+
+  // Fallback directly to origin PieFed/Lemmy instance when gateway/home instance lacks posts
+  const remoteHost = parseSlugHost(communitySlug);
+  if (remoteHost && isAllowedInstanceHost(remoteHost)) {
+    const targetPlatform = await detectInstancePlatform(remoteHost);
+    if (targetPlatform === "piefed") {
+      return getPieFedFeedPosts({
+        listing: "All",
+        sort,
+        topPeriod,
+        communitySlug: stripDomain(resolveCommunityParam(communitySlug!)),
+        pageCursor,
+        limit,
+        includeNsfw,
+        host: remoteHost,
+      });
+    }
+  }
+
+  return { posts: [] };
 }
 
 type TopicCursorMap = Record<string, string | null>;
@@ -331,8 +476,15 @@ export async function getTopicFeed(options: {
   topPeriod?: TopPeriod;
   pageCursor?: string;
   includeNsfw?: boolean;
-  auth?: { jwt: string; instanceHost: string };
+  auth?: ClientAuthContext;
 }): Promise<FeedPage> {
+  if (options.auth && (await isPieFedAuth(options.auth))) {
+    return getPieFedTopicFeed({
+      ...options,
+      auth: options.auth,
+    });
+  }
+
   const topic = findTopicBySlug(options.topicSlug);
   if (!topic) {
     return { posts: [] };
@@ -406,14 +558,77 @@ interface RawCommentListResponse {
 export async function getPostDetail(options: {
   postId: number;
   commentSort?: CommentSort;
-  auth?: { jwt: string; instanceHost: string };
+  host?: string;
+  apId?: string;
+  auth?: ClientAuthContext;
 }): Promise<PostDetailData> {
-  const { postId, commentSort = "Top", auth } = options;
+  const { postId, commentSort = "Top", host, apId, auth } = options;
   const gatewayHost = extractHost(getGatewayUrl());
+  const cleanTargetHost = host?.trim().toLowerCase();
+
+  const fetchDirectOriginPost = async (
+    originHost: string
+  ): Promise<PostDetailData | null> => {
+    if (!isAllowedInstanceHost(originHost)) return null;
+    const targetPlatform = await detectInstancePlatform(originHost);
+    if (targetPlatform === "piefed") {
+      return getPieFedPostDetail({
+        postId,
+        commentSort,
+        host: originHost,
+        auth,
+      });
+    }
+    const [postRes, commentRes] = await Promise.all([
+      fetchJsonWithRetry<RawPostResponse>(
+        `https://${originHost}/api/v3/post?id=${postId}`,
+        {
+          method: "GET",
+          headers: { Accept: "application/json" },
+        },
+        8_000
+      ),
+      fetchJsonWithRetry<RawCommentListResponse>(
+        `https://${originHost}/api/v3/comment/list?post_id=${postId}&sort=${encodeURIComponent(
+          commentSort
+        )}&max_depth=8&limit=150`,
+        {
+          method: "GET",
+          headers: { Accept: "application/json" },
+        },
+        8_000
+      ),
+    ]);
+    return {
+      post: normalizePost(postRes.post_view, originHost),
+      community: normalizeCommunity(postRes.community_view),
+      comments: buildCommentTree(commentRes.comments ?? [], originHost),
+    };
+  };
+
+  if (auth && (await isPieFedAuth(auth))) {
+    if (!cleanTargetHost || cleanTargetHost === auth.instanceHost.toLowerCase()) {
+      return getPieFedPostDetail({ postId, commentSort, auth });
+    }
+    if (apId) {
+      const localId = await resolvePieFedLocalObjectId({
+        instanceHost: auth.instanceHost,
+        jwt: auth.jwt,
+        kind: "post",
+        apId,
+      });
+      if (localId) {
+        return getPieFedPostDetail({ postId: localId, commentSort, auth });
+      }
+    }
+    const direct = await fetchDirectOriginPost(cleanTargetHost).catch(() => null);
+    if (direct) return direct;
+    return getPieFedPostDetail({ postId, commentSort, auth });
+  }
 
   const fetchAuthenticatedPostDetail = async (
     targetPostId: number,
-    userAuth: { jwt: string; instanceHost: string }
+    userAuth: ClientAuthContext
   ): Promise<PostDetailData> => {
     const [postRes, commentRes] = await Promise.all([
       fetchWithAuthOrGateway<RawPostResponse>(
@@ -447,6 +662,30 @@ export async function getPostDetail(options: {
     };
   };
 
+  // If a remote origin host (e.g. piefed.social) is passed for an unfederated post,
+  // try resolving via AP ID on the user's home instance first, then fetch directly from origin.
+  if (
+    cleanTargetHost &&
+    cleanTargetHost !== (auth?.instanceHost.toLowerCase() ?? gatewayHost)
+  ) {
+    if (auth && apId) {
+      try {
+        const resolved = await fetchWithAuthOrGateway<{
+          post?: { post?: { id: number } };
+        }>("resolve_object", { q: apId }, auth, 0, 7_000);
+        const localPostId = resolved.post?.post?.id;
+        if (typeof localPostId === "number" && localPostId > 0) {
+          return await fetchAuthenticatedPostDetail(localPostId, auth);
+        }
+      } catch {
+        // Fall through to direct origin fetch below
+      }
+    }
+
+    const direct = await fetchDirectOriginPost(cleanTargetHost).catch(() => null);
+    if (direct) return direct;
+  }
+
   if (auth) {
     try {
       return await fetchAuthenticatedPostDetail(postId, auth);
@@ -458,11 +697,11 @@ export async function getPostDetail(options: {
           { id: postId },
           0
         );
-        const apId = gatewayPost.post_view?.post?.ap_id;
-        if (apId) {
+        const fallbackApId = apId ?? gatewayPost.post_view?.post?.ap_id;
+        if (fallbackApId) {
           const resolved = await fetchWithAuthOrGateway<{
             post?: { post?: { id: number } };
-          }>("resolve_object", { q: apId }, auth, 0, 8_000);
+          }>("resolve_object", { q: fallbackApId }, auth, 0, 8_000);
           const localPostId = resolved.post?.post?.id;
           if (typeof localPostId === "number" && localPostId > 0) {
             return await fetchAuthenticatedPostDetail(localPostId, auth);
@@ -500,15 +739,59 @@ interface RawCommunityResponse {
 }
 
 export async function getCommunityDetail(
-  slug: string
+  slug: string,
+  auth?: ClientAuthContext
 ): Promise<CleanCommunity> {
+  const remoteHost = parseSlugHost(slug);
+  if (auth && (await isPieFedAuth(auth))) {
+    try {
+      return await getPieFedCommunityDetail({ slug, auth });
+    } catch (err) {
+      if (remoteHost && isAllowedInstanceHost(remoteHost)) {
+        const targetPlatform = await detectInstancePlatform(remoteHost);
+        if (targetPlatform === "piefed") {
+          return getPieFedCommunityDetail({ slug, host: remoteHost });
+        }
+      }
+      throw err;
+    }
+  }
+
   const communityName = resolveCommunityParam(slug);
-  const res = await fetchLemmy<RawCommunityResponse>(
-    "community",
-    { name: communityName },
-    60
-  );
-  return normalizeCommunity(res.community_view);
+  try {
+    const res = await fetchWithAuthOrGateway<RawCommunityResponse>(
+      "community",
+      { name: communityName },
+      auth,
+      60,
+      8_000
+    );
+    if (res.community_view) {
+      return normalizeCommunity(res.community_view);
+    }
+  } catch (err) {
+    if (!remoteHost || !isAllowedInstanceHost(remoteHost)) {
+      throw err;
+    }
+  }
+
+  if (remoteHost && isAllowedInstanceHost(remoteHost)) {
+    const targetPlatform = await detectInstancePlatform(remoteHost);
+    if (targetPlatform === "piefed") {
+      return getPieFedCommunityDetail({ slug, host: remoteHost });
+    }
+    const shortName = stripDomain(communityName);
+    const directRes = await fetchJsonWithRetry<Partial<RawCommunityResponse>>(
+      `https://${remoteHost}/api/v3/community?name=${encodeURIComponent(shortName)}`,
+      { method: "GET", headers: { Accept: "application/json" } },
+      6_000
+    );
+    if (directRes.community_view) {
+      return normalizeCommunity(directRes.community_view);
+    }
+  }
+
+  throw new Error("Community unavailable");
 }
 
 interface RawListCommunitiesResponse {
@@ -516,8 +799,12 @@ interface RawListCommunitiesResponse {
 }
 
 export async function getPopularCommunities(
-  limit = 12
+  limit = 12,
+  auth?: ClientAuthContext
 ): Promise<CleanCommunity[]> {
+  if (auth && (await isPieFedAuth(auth))) {
+    return getPieFedPopularCommunities({ auth, limit });
+  }
   const fetchLimit = Math.min(50, Math.max(limit * 2, 30));
   const res = await fetchLemmy<RawListCommunitiesResponse>(
     "community/list",
@@ -777,11 +1064,25 @@ async function fetchWithAuthOrGateway<T>(
   return promise;
 }
 
-async function fetchDirectCommunity(
+async function fetchDirectCommunityNormalized(
   name: string,
   host: string,
-  auth?: { jwt: string; instanceHost: string }
-): Promise<RawLemmyCommunityView | null> {
+  auth?: ClientAuthContext
+): Promise<CleanCommunity | null> {
+  const isLocalOrIp =
+    host === "localhost" ||
+    /^\d{1,3}(?:\.\d{1,3}){3}$/.test(host) ||
+    host.includes(":");
+  if (isLocalOrIp || !isAllowedInstanceHost(host)) return null;
+
+  const hostPlatform = await detectInstancePlatform(host);
+  if (hostPlatform === "piefed") {
+    return getPieFedCommunityDetail({
+      slug: `${name}~${host}`,
+      host,
+    }).catch(() => null);
+  }
+
   const qualified = `${name}@${host}`;
   try {
     const res = await fetchWithAuthOrGateway<RawCommunityResponse>(
@@ -791,16 +1092,10 @@ async function fetchDirectCommunity(
       60,
       6_000
     );
-    if (res.community_view) return res.community_view;
+    if (res.community_view) return normalizeCommunity(res.community_view);
   } catch {
     // Fallback to querying the origin host directly when gateway has not federated it yet
   }
-
-  const isLocalOrIp =
-    host === "localhost" ||
-    /^\d{1,3}(?:\.\d{1,3}){3}$/.test(host) ||
-    host.includes(":");
-  if (isLocalOrIp) return null;
 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 6_000);
@@ -819,7 +1114,7 @@ async function fetchDirectCommunity(
     );
     if (!res.ok) return null;
     const data = (await res.json()) as Partial<RawCommunityResponse>;
-    return data.community_view ?? null;
+    return data.community_view ? normalizeCommunity(data.community_view) : null;
   } catch {
     return null;
   } finally {
@@ -837,13 +1132,85 @@ export async function searchAll(options: {
   page?: number;
   limit?: number;
   includeNsfw?: boolean;
-  auth?: { jwt: string; instanceHost: string };
+  auth?: ClientAuthContext;
 }): Promise<SearchData> {
   const q = options.query.trim();
   if (!q) return { posts: [], communities: [] };
 
   const mode: SearchMode = options.mode ?? "all";
   const includeNsfw = options.includeNsfw === true;
+  const parsedCommunity = parseCommunitySearchQuery(q);
+  const parsedInstance = !parsedCommunity ? parseInstanceSearchQuery(q) : null;
+
+  if (options.auth && (await isPieFedAuth(options.auth))) {
+    if (parsedInstance && !isLikelyNonFediverseHost(parsedInstance.host)) {
+      const targetPlatform = await detectInstancePlatform(parsedInstance.host);
+      if (targetPlatform === "piefed") {
+        if (parsedInstance.keyword) {
+          return searchPieFedAll({
+            query: parsedInstance.keyword,
+            mode,
+            sort: options.sort,
+            topPeriod: options.topPeriod,
+            page: options.page,
+            includeNsfw,
+            host: parsedInstance.host,
+          });
+        }
+        const [pfComms, pfFeed] = await Promise.all([
+          mode !== "posts"
+            ? getPieFedPopularCommunities({
+                host: parsedInstance.host,
+                type_: "Local",
+                limit: 20,
+                includeNsfw,
+              })
+            : Promise.resolve([]),
+          mode !== "communities"
+            ? getPieFedFeedPosts({
+                listing: "Popular",
+                sort: options.sort ?? "Hot",
+                topPeriod: options.topPeriod,
+                limit: 15,
+                includeNsfw,
+                host: parsedInstance.host,
+              })
+            : Promise.resolve({ posts: [] }),
+        ]);
+        return { communities: pfComms, posts: pfFeed.posts };
+      }
+    }
+
+    const pfResults = await searchPieFedAll({
+      query: q,
+      mode,
+      sort: options.sort,
+      topPeriod: options.topPeriod,
+      page: options.page,
+      includeNsfw,
+      auth: options.auth,
+    });
+
+    if (
+      parsedCommunity?.host &&
+      parsedCommunity.host !== options.auth.instanceHost.toLowerCase() &&
+      mode !== "posts"
+    ) {
+      const direct = await fetchDirectCommunityNormalized(
+        parsedCommunity.name,
+        parsedCommunity.host,
+        options.auth
+      );
+      if (direct && (includeNsfw || !direct.nsfw)) {
+        const filtered = pfResults.communities.filter(
+          (c) => c.slug.toLowerCase() !== direct.slug.toLowerCase()
+        );
+        pfResults.communities = [direct, ...filtered];
+      }
+    }
+    return pfResults;
+  }
+
   const lemmySort =
     options.sort === "New"
       ? "New"
@@ -851,103 +1218,194 @@ export async function searchAll(options: {
         ? options.topPeriod ?? "TopMonth"
         : "Active";
 
-  const parsedCommunity = parseCommunitySearchQuery(q);
   const searchKeyword = parsedCommunity ? parsedCommunity.name : q;
   const targetHost = parsedCommunity?.host;
+
+  const instanceTargetPlatform =
+    parsedInstance && !isLikelyNonFediverseHost(parsedInstance.host)
+      ? await detectInstancePlatform(parsedInstance.host)
+      : null;
+  const isPieFedInstanceQuery =
+    Boolean(parsedInstance) && instanceTargetPlatform === "piefed";
 
   const wantCommunities = mode === "all" || mode === "communities";
   const wantPosts = mode === "all" || mode === "posts";
 
   // Run community searches across TopAll, Active, and New so all related communities are surfaced
-  const topCommunitiesPromise = wantCommunities
-    ? fetchWithAuthOrGateway<RawSearchResponse>(
-        "search",
-        {
-          q: searchKeyword,
-          type_: "Communities",
-          sort: "TopAll",
-          show_nsfw: includeNsfw ? "true" : "false",
-          page: options.page ?? 1,
-          limit: 20,
-        },
-        options.auth,
-        45,
-        8_000
-      )
-    : Promise.resolve({ communities: [] } as RawSearchResponse);
+  // (Skip noisy home-instance text search when querying a specific PieFed server domain directly)
+  const skipHomeTextSearch = isPieFedInstanceQuery;
 
-  const activeCommunitiesPromise = wantCommunities
-    ? fetchWithAuthOrGateway<RawSearchResponse>(
-        "search",
-        {
-          q: searchKeyword,
-          type_: "Communities",
-          sort: "Active",
-          show_nsfw: includeNsfw ? "true" : "false",
-          page: options.page ?? 1,
-          limit: 20,
-        },
-        options.auth,
-        45,
-        8_000
-      )
-    : Promise.resolve({ communities: [] } as RawSearchResponse);
+  const topCommunitiesPromise =
+    wantCommunities && !skipHomeTextSearch
+      ? fetchWithAuthOrGateway<RawSearchResponse>(
+          "search",
+          {
+            q: searchKeyword,
+            type_: "Communities",
+            sort: "TopAll",
+            show_nsfw: includeNsfw ? "true" : "false",
+            page: options.page ?? 1,
+            limit: 20,
+          },
+          options.auth,
+          45,
+          8_000
+        )
+      : Promise.resolve({ communities: [] } as RawSearchResponse);
 
-  const newCommunitiesPromise = wantCommunities
-    ? fetchWithAuthOrGateway<RawSearchResponse>(
-        "search",
-        {
-          q: searchKeyword,
-          type_: "Communities",
-          sort: "New",
-          show_nsfw: includeNsfw ? "true" : "false",
-          page: options.page ?? 1,
-          limit: 20,
-        },
-        options.auth,
-        45,
-        8_000
-      )
-    : Promise.resolve({ communities: [] } as RawSearchResponse);
+  const activeCommunitiesPromise =
+    wantCommunities && !skipHomeTextSearch
+      ? fetchWithAuthOrGateway<RawSearchResponse>(
+          "search",
+          {
+            q: searchKeyword,
+            type_: "Communities",
+            sort: "Active",
+            show_nsfw: includeNsfw ? "true" : "false",
+            page: options.page ?? 1,
+            limit: 20,
+          },
+          options.auth,
+          45,
+          8_000
+        )
+      : Promise.resolve({ communities: [] } as RawSearchResponse);
+
+  const newCommunitiesPromise =
+    wantCommunities && !skipHomeTextSearch
+      ? fetchWithAuthOrGateway<RawSearchResponse>(
+          "search",
+          {
+            q: searchKeyword,
+            type_: "Communities",
+            sort: "New",
+            show_nsfw: includeNsfw ? "true" : "false",
+            page: options.page ?? 1,
+            limit: 20,
+          },
+          options.auth,
+          45,
+          8_000
+        )
+      : Promise.resolve({ communities: [] } as RawSearchResponse);
 
   const directCommunityPromise =
     wantCommunities && targetHost && targetHost !== "lemmynsfw.com"
-      ? fetchDirectCommunity(parsedCommunity.name, targetHost, options.auth)
+      ? fetchDirectCommunityNormalized(
+          parsedCommunity.name,
+          targetHost,
+          options.auth
+        )
       : Promise.resolve(null);
 
-  const postsSearchPromise = wantPosts
-    ? fetchWithAuthOrGateway<RawSearchResponse>(
-        "search",
-        {
-          q: searchKeyword,
-          type_: "Posts",
-          sort: lemmySort,
-          show_nsfw: includeNsfw ? "true" : "false",
-          page: options.page ?? 1,
-          limit: options.limit ?? 20,
-        },
-        options.auth,
-        30,
-        15_000
-      )
-    : Promise.resolve({ posts: [] } as RawSearchResponse);
-
-  const directPostsPromise =
-    wantPosts && targetHost && targetHost !== "lemmynsfw.com"
-      ? fetchWithAuthOrGateway<RawPostListResponse>(
-          "post/list",
+  const postsSearchPromise =
+    wantPosts && !skipHomeTextSearch
+      ? fetchWithAuthOrGateway<RawSearchResponse>(
+          "search",
           {
-            type_: "All",
-            community_name: `${parsedCommunity.name}@${targetHost}`,
-            sort: resolveLemmySort(options.sort ?? "Hot", options.topPeriod),
+            q: searchKeyword,
+            type_: "Posts",
+            sort: lemmySort,
             show_nsfw: includeNsfw ? "true" : "false",
-            limit: 15,
+            page: options.page ?? 1,
+            limit: options.limit ?? 20,
           },
           options.auth,
           30,
-          8_000
+          15_000
         )
-      : Promise.resolve({ posts: [] } as RawPostListResponse);
+      : Promise.resolve({ posts: [] } as RawSearchResponse);
+
+  const directPostsPromise =
+    wantPosts && targetHost && targetHost !== "lemmynsfw.com"
+      ? (async (): Promise<FeedPost[]> => {
+          const targetPlatform = await detectInstancePlatform(targetHost);
+          if (targetPlatform === "piefed") {
+            const pageRes = await getPieFedFeedPosts({
+              listing: "All",
+              sort: options.sort ?? "Hot",
+              topPeriod: options.topPeriod,
+              communitySlug: parsedCommunity.name,
+              limit: 15,
+              includeNsfw,
+              host: targetHost,
+            });
+            return pageRes.posts;
+          }
+          const res = await fetchWithAuthOrGateway<RawPostListResponse>(
+            "post/list",
+            {
+              type_: "All",
+              community_name: `${parsedCommunity.name}@${targetHost}`,
+              sort: resolveLemmySort(options.sort ?? "Hot", options.topPeriod),
+              show_nsfw: includeNsfw ? "true" : "false",
+              limit: 15,
+            },
+            options.auth,
+            30,
+            8_000
+          );
+          const src = options.auth?.instanceHost ?? extractHost(getGatewayUrl());
+          return (res.posts ?? [])
+            .filter(
+              (p) =>
+                !p.post.removed &&
+                !p.post.deleted &&
+                (includeNsfw || (!p.post.nsfw && !p.community.nsfw))
+            )
+            .map((p) => normalizePost(p, src));
+        })()
+      : Promise.resolve([] as FeedPost[]);
+
+  // Direct PieFed instance search when user enters e.g. `piefed.social`, `piefed.zip`, or `custompiefed.org linux`
+  const pieFedInstanceSearchPromise: Promise<SearchData | null> = (async () => {
+    if (isPieFedInstanceQuery && parsedInstance) {
+      if (parsedInstance.keyword) {
+        return searchPieFedAll({
+          query: parsedInstance.keyword,
+          mode,
+          sort: options.sort,
+          topPeriod: options.topPeriod,
+          page: options.page,
+          includeNsfw,
+          host: parsedInstance.host,
+        });
+      }
+      const [pfComms, pfFeed] = await Promise.all([
+        wantCommunities
+          ? getPieFedPopularCommunities({
+              host: parsedInstance.host,
+              type_: "Local",
+              limit: 20,
+              includeNsfw,
+            })
+          : Promise.resolve([]),
+        wantPosts
+          ? getPieFedFeedPosts({
+              listing: "Popular",
+              sort: options.sort ?? "Hot",
+              topPeriod: options.topPeriod,
+              limit: 15,
+              includeNsfw,
+              host: parsedInstance.host,
+            })
+          : Promise.resolve({ posts: [] }),
+      ]);
+      return { communities: pfComms, posts: pfFeed.posts };
+    }
+
+    if (wantCommunities && /^piefed$/i.test(q)) {
+      const pfComms = await getPieFedPopularCommunities({
+        host: "piefed.social",
+        type_: "Local",
+        limit: 10,
+        includeNsfw,
+      }).catch(() => []);
+      return { communities: pfComms, posts: [] };
+    }
+
+    return null;
+  })();
 
   const [
     topCommRes,
@@ -956,6 +1414,7 @@ export async function searchAll(options: {
     directCommunityRes,
     postsSearchRes,
     directPostsRes,
+    pieFedSearchRes,
   ] = await Promise.allSettled([
     topCommunitiesPromise,
     activeCommunitiesPromise,
@@ -963,22 +1422,20 @@ export async function searchAll(options: {
     directCommunityPromise,
     postsSearchPromise,
     directPostsPromise,
+    pieFedInstanceSearchPromise,
   ]);
 
   let communities: CleanCommunity[] = [];
   if (wantCommunities) {
-    const directCommunityView =
+    const directCommunityRaw =
       directCommunityRes.status === "fulfilled"
         ? directCommunityRes.value
         : null;
-
     const directCommunity =
-      directCommunityView &&
-      !directCommunityView.community.removed &&
-      !directCommunityView.community.deleted &&
-      (includeNsfw || !directCommunityView.community.nsfw) &&
-      extractHost(directCommunityView.community.actor_id) !== "lemmynsfw.com"
-        ? normalizeCommunity(directCommunityView)
+      directCommunityRaw &&
+      (includeNsfw || !directCommunityRaw.nsfw) &&
+      !directCommunityRaw.sourceAddress.endsWith("@lemmynsfw.com")
+        ? directCommunityRaw
         : null;
 
     const rawCommunities = [
@@ -993,57 +1450,78 @@ export async function searchAll(options: {
         : []),
     ];
 
-    const normalizedCommunities = rawCommunities
-      .filter((c) => {
-        if (c.community.removed || c.community.deleted) return false;
-        if (!includeNsfw && c.community.nsfw) return false;
-        const host = extractHost(c.community.actor_id);
-        if (host === "lemmynsfw.com") return false;
-        return true;
-      })
-      .map(normalizeCommunity);
+    const normalizedCommunities = [
+      ...(pieFedSearchRes.status === "fulfilled" && pieFedSearchRes.value
+        ? pieFedSearchRes.value.communities
+        : []),
+      ...rawCommunities
+        .filter((c) => {
+          if (c.community.removed || c.community.deleted) return false;
+          if (!includeNsfw && c.community.nsfw) return false;
+          const host = extractHost(c.community.actor_id);
+          if (host === "lemmynsfw.com") return false;
+          return true;
+        })
+        .map(normalizeCommunity),
+    ];
 
-    // Keep all unique related communities while preferring active instances over dormant duplicates
-    const dedupedAll = dedupeCommunitiesByName(normalizedCommunities);
-
-    const dedupedRest = rankSearchCommunities(
-      dedupedAll.filter(
-        (c) =>
-          !directCommunity ||
-          c.name.toLowerCase() !== directCommunity.name.toLowerCase()
-      ),
-      searchKeyword
+    // Filter out dormant (<= 1 active/mo) communities unless no active results match
+    const activeFiltered = normalizedCommunities.filter(
+      (c) => !isDormantForSearch(c)
+    );
+    const dedupedAll = dedupeCommunitiesByName(
+      activeFiltered.length > 0 ? activeFiltered : normalizedCommunities
     );
 
+    const dedupedRest = isPieFedInstanceQuery
+      ? dedupedAll
+      : rankSearchCommunities(
+          dedupedAll.filter(
+            (c) =>
+              !directCommunity ||
+              c.name.toLowerCase() !== directCommunity.name.toLowerCase()
+          ),
+          searchKeyword
+        );
+
     communities = directCommunity
-      ? [directCommunity, ...dedupedRest]
+      ? [
+          directCommunity,
+          ...dedupedRest.filter(
+            (c) => c.slug.toLowerCase() !== directCommunity.slug.toLowerCase()
+          ),
+        ]
       : dedupedRest;
   }
 
   const posts: FeedPost[] = [];
   if (wantPosts) {
-    const seenPostIds = new Set<number>();
-    const combinedRawPosts = [
-      ...(directPostsRes.status === "fulfilled"
-        ? directPostsRes.value.posts ?? []
-        : []),
-      ...(postsSearchRes.status === "fulfilled"
-        ? postsSearchRes.value.posts ?? []
-        : []),
-    ];
+    const seenKeys = new Set<string>();
+    const gatewaySourceHost =
+      options.auth?.instanceHost ?? extractHost(getGatewayUrl());
 
-    for (const p of combinedRawPosts) {
-      if (p.post.removed || p.post.deleted) continue;
-      if (!includeNsfw && (p.post.nsfw || p.community.nsfw)) continue;
-      if (extractHost(p.community.actor_id) === "lemmynsfw.com") continue;
-      if (seenPostIds.has(p.post.id)) continue;
-      seenPostIds.add(p.post.id);
-      posts.push(
-        normalizePost(
-          p,
-          options.auth?.instanceHost ?? extractHost(getGatewayUrl())
-        )
-      );
+    const pushPost = (fp: FeedPost) => {
+      if (!includeNsfw && fp.nsfw) return;
+      if (fp.sourceHost === "lemmynsfw.com") return;
+      const key = fp.apId ? `ap:${fp.apId}` : `id:${fp.sourceHost ?? ""}:${fp.id}`;
+      if (seenKeys.has(key)) return;
+      seenKeys.add(key);
+      posts.push(fp);
+    };
+
+    if (directPostsRes.status === "fulfilled") {
+      for (const fp of directPostsRes.value) pushPost(fp);
+    }
+    if (pieFedSearchRes.status === "fulfilled" && pieFedSearchRes.value) {
+      for (const fp of pieFedSearchRes.value.posts) pushPost(fp);
+    }
+    if (postsSearchRes.status === "fulfilled") {
+      for (const p of postsSearchRes.value.posts ?? []) {
+        if (p.post.removed || p.post.deleted) continue;
+        if (!includeNsfw && (p.post.nsfw || p.community.nsfw)) continue;
+        if (extractHost(p.community.actor_id) === "lemmynsfw.com") continue;
+        pushPost(normalizePost(p, gatewaySourceHost));
+      }
     }
   }
 
@@ -1065,7 +1543,7 @@ export async function getUserProfile(options: {
   page?: number;
   limit?: number;
   includeNsfw?: boolean;
-  auth?: { jwt: string; instanceHost: string };
+  auth?: ClientAuthContext;
 }): Promise<UserProfileData> {
   const {
     slug,
@@ -1077,6 +1555,25 @@ export async function getUserProfile(options: {
   } = options;
 
   const { username, instanceHost: targetHost } = resolveUserParam(slug);
+  if (auth && (await isPieFedAuth(auth))) {
+    try {
+      return await getPieFedUserProfile({ slug, sort, page, auth });
+    } catch (err) {
+      if (!targetHost || !isAllowedInstanceHost(targetHost)) {
+        throw err;
+      }
+    }
+  }
+
+  if (
+    targetHost &&
+    targetHost !== extractHost(getGatewayUrl()) &&
+    isAllowedInstanceHost(targetHost) &&
+    (await detectInstancePlatform(targetHost)) === "piefed"
+  ) {
+    return getPieFedUserProfile({ slug, host: targetHost, sort, page });
+  }
+
   const qualifiedUsername = targetHost ? `${username}@${targetHost}` : username;
   const lemmySort = sort === "Top" ? "TopAll" : sort === "Hot" ? "Hot" : "New";
   const sourceHost = auth?.instanceHost ?? extractHost(getGatewayUrl());
@@ -1205,7 +1702,7 @@ interface RawResolveObjectResponse {
 
 export async function resolveExternalLemmyUrl(
   targetUrl: string,
-  auth?: { jwt: string; instanceHost: string }
+  auth?: ClientAuthContext
 ): Promise<string | null> {
   let parsed: URL;
   try {
@@ -1220,6 +1717,10 @@ export async function resolveExternalLemmyUrl(
   const host = parsed.hostname.toLowerCase();
   if (!isAllowedInstanceHost(host)) {
     return null;
+  }
+
+  if (auth && (await isPieFedAuth(auth))) {
+    return resolvePieFedExternalUrl(targetUrl, auth);
   }
 
   const canonicalUrl = `${parsed.origin}${parsed.pathname}`;
@@ -1252,6 +1753,11 @@ export async function resolveExternalLemmyUrl(
     // Fall back to deterministic URL mapping below if resolve_object fails
   }
 
+  const targetPlatform = await detectInstancePlatform(host);
+  if (targetPlatform === "piefed") {
+    return resolvePieFedExternalUrl(targetUrl, undefined);
+  }
+
   if (host === "lemmy.world") {
     const postMatch = parsed.pathname.match(/^\/post\/(\d+)(?:\/(\d+))?/i);
     if (postMatch) {
@@ -1261,7 +1767,7 @@ export async function resolveExternalLemmyUrl(
     }
   }
 
-  const commMatch = parsed.pathname.match(/^\/c\/([A-Za-z0-9_]+)/i);
+  const commMatch = parsed.pathname.match(/^\/(?:c|community)\/([A-Za-z0-9_]+)/i);
   if (commMatch) {
     return `/c/${toCommunitySlug({
       name: commMatch[1],

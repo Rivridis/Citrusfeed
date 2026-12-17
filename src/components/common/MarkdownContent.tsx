@@ -201,7 +201,8 @@ function trimAutolinkTrailingPunctuation(rawUrl: string): {
 function renderInline(
   text: string,
   compact: boolean,
-  depth = 0
+  depth = 0,
+  insideLink = false
 ): ReactNode[] {
   if (!text) return [];
   if (depth >= MAX_INLINE_DEPTH) return [text];
@@ -294,7 +295,7 @@ function renderInline(
     }
 
     // Link: [label](url)
-    if (ch === "[") {
+    if (ch === "[" && !insideLink) {
       const closeBracket = text.indexOf("]", i + 1);
       if (closeBracket !== -1 && text[closeBracket + 1] === "(") {
         const closeParen = findMatchingParen(text, closeBracket + 1);
@@ -310,7 +311,7 @@ function renderInline(
             nodes.push(
               renderLinkNode(
                 rawUrl,
-                renderInline(label, compact, depth + 1),
+                renderInline(label, compact, depth + 1, true),
                 `a-${keyCounter++}`
               )
             );
@@ -322,7 +323,7 @@ function renderInline(
     }
 
     // Autolink: <https://...>
-    if (ch === "<") {
+    if (ch === "<" && !insideLink) {
       const closeAngle = text.indexOf(">", i + 1);
       if (closeAngle !== -1) {
         const inner = text.slice(i + 1, closeAngle);
@@ -337,6 +338,7 @@ function renderInline(
 
     // Bare autolink: https://... or http://...
     if (
+      !insideLink &&
       (ch === "h" || ch === "H") &&
       (i === 0 || /[\s(>[\]"']/.test(text[i - 1])) &&
       (text.startsWith("https://", i) ||
@@ -363,7 +365,12 @@ function renderInline(
         flushBuffer();
         nodes.push(
           <del key={`del-${keyCounter++}`}>
-            {renderInline(text.slice(i + 2, closeIdx), compact, depth + 1)}
+            {renderInline(
+              text.slice(i + 2, closeIdx),
+              compact,
+              depth + 1,
+              insideLink
+            )}
           </del>
         );
         i = closeIdx + 2;
@@ -384,7 +391,12 @@ function renderInline(
         nodes.push(
           <strong key={`bi-${keyCounter++}`}>
             <em>
-              {renderInline(text.slice(i + 3, closeIdx), compact, depth + 1)}
+              {renderInline(
+                text.slice(i + 3, closeIdx),
+                compact,
+                depth + 1,
+                insideLink
+              )}
             </em>
           </strong>
         );
@@ -401,7 +413,12 @@ function renderInline(
         flushBuffer();
         nodes.push(
           <strong key={`b-${keyCounter++}`}>
-            {renderInline(text.slice(i + 2, closeIdx), compact, depth + 1)}
+            {renderInline(
+              text.slice(i + 2, closeIdx),
+              compact,
+              depth + 1,
+              insideLink
+            )}
           </strong>
         );
         i = closeIdx + 2;
@@ -423,7 +440,12 @@ function renderInline(
           flushBuffer();
           nodes.push(
             <em key={`em-${keyCounter++}`}>
-              {renderInline(text.slice(i + 1, closeIdx), compact, depth + 1)}
+              {renderInline(
+                text.slice(i + 1, closeIdx),
+                compact,
+                depth + 1,
+                insideLink
+              )}
             </em>
           );
           i = closeIdx + 1;

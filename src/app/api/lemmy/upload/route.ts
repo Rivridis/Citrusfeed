@@ -48,6 +48,7 @@ export async function POST(request: NextRequest) {
       jwt: session.jwt,
       file,
       filename: file.name || "upload.png",
+      platform: session.platform,
     });
 
     return NextResponse.json({ url: uploaded.url });

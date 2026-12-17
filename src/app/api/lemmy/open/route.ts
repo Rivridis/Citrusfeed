@@ -24,7 +24,11 @@ export async function GET(request: NextRequest) {
   const resolvedPath = await resolveExternalLemmyUrl(
     rawUrl,
     session
-      ? { jwt: session.jwt, instanceHost: session.instanceHost }
+      ? {
+          jwt: session.jwt,
+          instanceHost: session.instanceHost,
+          platform: session.platform,
+        }
       : undefined
   );
 

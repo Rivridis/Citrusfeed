@@ -348,7 +348,12 @@ export function SearchResultsView({
               </div>
             )
           ) : (
-            posts.map((post) => <PostCard key={post.id} post={post} />)
+            posts.map((post) => (
+              <PostCard
+                key={`${post.sourceHost ?? ""}:${post.apId ?? post.id}`}
+                post={post}
+              />
+            ))
           )}
         </div>
       ) : communities.length === 0 && waitingForCommunities ? (

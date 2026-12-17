@@ -145,7 +145,7 @@ export function parseCommunitySearchQuery(
   if (!q || /\s/.test(q)) return null;
 
   const urlMatch = q.match(
-    /^https?:\/\/([^/\s]+)\/c\/([A-Za-z0-9_]+)(?:[/?#].*)?$/i
+    /^https?:\/\/([^/\s]+)\/(?:c|community)\/([A-Za-z0-9_]+)(?:[/?#].*)?$/i
   );
   if (urlMatch) {
     const host = urlMatch[1].toLowerCase();
@@ -484,22 +484,36 @@ export function isExplicitlyDormant(c: CleanCommunity): boolean {
     c.activeMonth !== undefined ||
     c.activeWeek !== undefined;
   if (!hasMetrics) return false;
-  return (
-    (c.activeHalfYear ?? 0) === 0 &&
-    (c.activeMonth ?? 0) === 0 &&
-    (c.activeWeek ?? 0) === 0
-  );
+  return (c.activeMonth ?? 0) === 0 && (c.activeWeek ?? 0) === 0;
+}
+
+/** Filters out inactive / abandoned communities (<= 1 active user/month) during search. */
+export function isDormantForSearch(c: CleanCommunity): boolean {
+  if (isExplicitlyDormant(c)) return true;
+  if (c.activeMonth !== undefined) {
+    return c.activeMonth <= 1 && (c.activeWeek ?? 0) <= 1;
+  }
+  if (c.activeWeek !== undefined) {
+    return c.activeWeek <= 1;
+  }
+  if (c.activeHalfYear !== undefined) {
+    return c.activeHalfYear <= 1;
+  }
+  return false;
 }
 
 /**
  * Deduplicates communities that share the same stripped handle (e.g. c/technology)
- * across different hosts, preferring active communities over dormant ones and
- * otherwise keeping the one with the highest member count.
+ * across different hosts, preferring genuinely active communities over dormant or
+ * near-dormant ones, and otherwise keeping the higher engagement/member score.
  */
 export function dedupeCommunitiesByName(
   communities: CleanCommunity[]
 ): CleanCommunity[] {
   const byName = new Map<string, CleanCommunity>();
+  const engagementScore = (c: CleanCommunity) =>
+    (c.activeMonth ?? 0) * 15 + c.subscribers;
+
   for (const community of communities) {
     const key = community.name.toLowerCase();
     const existing = byName.get(key);
@@ -508,14 +522,14 @@ export function dedupeCommunitiesByName(
       continue;
     }
 
-    const currDormant = isExplicitlyDormant(community);
-    const prevDormant = isExplicitlyDormant(existing);
+    const currDormant = isDormantForSearch(community);
+    const prevDormant = isDormantForSearch(existing);
 
     if (prevDormant && !currDormant) {
       byName.set(key, community);
     } else if (
       prevDormant === currDormant &&
-      community.subscribers > existing.subscribers
+      engagementScore(community) > engagementScore(existing)
     ) {
       byName.set(key, community);
     }
@@ -690,7 +704,7 @@ export function resolveInAppHref(
     return null;
   }
 
-  const commMatch = path.match(/^\/c\/([A-Za-z0-9_]+)(?:\/.*)?$/i);
+  const commMatch = path.match(/^\/(?:c|community)\/([A-Za-z0-9_]+)(?:\/.*)?$/i);
   if (commMatch) {
     const slug = toCommunitySlug({
       name: commMatch[1],

@@ -17,7 +17,8 @@ export async function GET() {
   try {
     const siteData = await fetchAuthenticatedUserSite(
       session.instanceHost,
-      session.jwt
+      session.jwt,
+      session.platform
     );
     const nextShowNsfw = Boolean(siteData.user.showNsfw);
     const cookieStore = await cookies();
@@ -30,6 +31,7 @@ export async function GET() {
         userId: siteData.user.id,
         avatar: siteData.user.avatar,
         showNsfw: nextShowNsfw,
+        platform: siteData.user.platform ?? session.platform,
       });
     }
     return NextResponse.json(siteData);

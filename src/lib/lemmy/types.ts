@@ -190,6 +190,7 @@ export interface FeedPost {
   id: number;
   apId?: string;
   sourceHost?: string;
+  platform?: "lemmy" | "piefed";
   title: string;
   body?: string;
   publishedAt: string;

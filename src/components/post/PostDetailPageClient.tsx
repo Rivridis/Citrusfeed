@@ -3,12 +3,22 @@
 import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useEffect } from "react";
+import { useEffect, useSyncExternalStore } from "react";
 import { CommunityInfoPanel } from "@/components/community/CommunityInfoPanel";
 import { AppShell } from "@/components/layout/AppShell";
 import type { PostDetailData } from "@/lib/lemmy/types";
 import { useAuthStore } from "@/stores/auth";
 import { PostThreadView } from "./PostThreadView";
+
+const noopSubscribe = () => () => {};
+
+function useClientLocationSearch(): string | null {
+  return useSyncExternalStore(
+    noopSubscribe,
+    () => (typeof window !== "undefined" ? window.location.search : ""),
+    () => null
+  );
+}
 
 function PostThreadSkeleton() {
   return (
@@ -42,22 +52,39 @@ export function PostDetailPageClient() {
   const isValidId = Number.isInteger(postId) && postId > 0;
   const user = useAuthStore((s) => s.user);
   const initialized = useAuthStore((s) => s.initialized);
+  const querySearch = useClientLocationSearch();
+
+  const searchParams = querySearch ? new URLSearchParams(querySearch) : null;
+  const originHost = searchParams?.get("host")?.trim() || undefined;
+  const apId = searchParams?.get("ap")?.trim() || undefined;
+
   const hasSessionCookieHint =
     typeof document !== "undefined" &&
     document.cookie
       .split(";")
       .some((c) => c.trim().startsWith("citrusfeed_has_session="));
-  const readyToFetch = initialized || !hasSessionCookieHint;
+  const readyToFetch =
+    querySearch !== null && (initialized || !hasSessionCookieHint);
 
   const { data, isLoading, isError } = useQuery<PostDetailData>({
-    queryKey: ["post-detail", postId, user?.fullHandle ?? "anon"],
+    queryKey: [
+      "post-detail",
+      postId,
+      originHost ?? "",
+      apId ?? "",
+      user?.fullHandle ?? "anon",
+    ],
     enabled: isValidId && readyToFetch,
     staleTime: 60 * 1000,
     queryFn: async () => {
-      const authParam = user ? "&auth=1" : "";
-      const res = await fetch(
-        `/api/lemmy/post?id=${postId}&sort=Top${authParam}`
-      );
+      const params = new URLSearchParams({
+        id: String(postId),
+        sort: "Top",
+      });
+      if (originHost) params.set("host", originHost);
+      if (apId) params.set("ap", apId);
+      if (user) params.set("auth", "1");
+      const res = await fetch(`/api/lemmy/post?${params.toString()}`);
       if (!res.ok) {
         throw new Error("Post unavailable");
       }

@@ -5,14 +5,18 @@ import {
   SIGNUP_INSTANCES,
 } from "@/config/instances";
 import {
+  createCommentOnInstance,
   createPostOnInstance,
   deletePostOnInstance,
   editPostOnInstance,
   fetchAuthenticatedUserSite,
+  followCommunityOnInstance,
   getRotatedSignupConfig,
   loginToInstance,
   registerOnInstance,
+  updateUserNsfwSettings,
   uploadImageToInstance,
+  voteOnInstance,
 } from "@/lib/lemmy/auth-api";
 import { getFeedPosts, getPostDetail, getUserProfile, searchAll } from "@/lib/lemmy/client";
 import { updateCommentVoteInTree } from "@/lib/lemmy/query-cache";
@@ -777,7 +781,7 @@ describe("Signup rotation and login parsing", () => {
           ok: true,
           status: 200,
           json: async () => ({
-            communities: [makeComm(3, "ambientmusic", 15, 0)],
+            communities: [makeComm(3, "ambientmusic", 15, 5)],
           }),
         } as Response;
       }
@@ -876,6 +880,768 @@ describe("Signup rotation and login parsing", () => {
       })
     ).rejects.toThrow("Upstream API returned 404");
     expect(fetchMock).toHaveBeenCalledTimes(3);
+
+    vi.unstubAllGlobals();
+  });
+
+  it("authenticates PieFed users via /api/alpha/user/login & /api/alpha/site and persists platform in session", async () => {
+    const token = encryptSession({
+      jwt: "pf-jwt-1",
+      instanceHost: "piefed.social",
+      username: "rimu",
+      userId: 1,
+      platform: "piefed",
+      expiresAt: Date.now() + 60_000,
+    });
+    expect(decryptSession(token)?.platform).toBe("piefed");
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === "https://piefed.social/api/alpha/user/login") {
+        expect(JSON.parse(String(init?.body))).toEqual({
+          username: "alice",
+          password: "secret",
+        });
+        return {
+          ok: true,
+          status: 200,
+          headers: new Headers(),
+          text: async () => JSON.stringify({ jwt: "pf-jwt-live" }),
+        } as Response;
+      }
+      if (url === "https://piefed.social/api/alpha/site") {
+        return {
+          ok: true,
+          status: 200,
+          headers: new Headers(),
+          text: async () =>
+            JSON.stringify({
+              version: "1.0",
+              admins: [],
+              site: { actor_id: "https://piefed.social", name: "PieFed Social" },
+              my_user: {
+                local_user_view: {
+                  person: {
+                    id: 42,
+                    user_name: "alice",
+                    title: "Alice",
+                    actor_id: "https://piefed.social/u/alice",
+                    banned: false,
+                    bot: false,
+                    deleted: false,
+                    instance_id: 1,
+                    local: true,
+                  },
+                  local_user: {
+                    show_nsfw: true,
+                    show_nsfl: false,
+                    show_read_posts: true,
+                    show_scores: true,
+                    default_listing_type: "Subscribed",
+                    default_comment_sort_type: "Top",
+                  },
+                  counts: { person_id: 42, post_count: 2, comment_count: 5 },
+                },
+                follows: [
+                  {
+                    community: {
+                      id: 127,
+                      name: "piefed_meta",
+                      title: "PieFed Meta",
+                      actor_id: "https://piefed.social/c/piefed_meta",
+                      ap_domain: "piefed.social",
+                      nsfw: false,
+                      local: true,
+                      deleted: false,
+                      hidden: false,
+                      removed: false,
+                      restricted_to_mods: false,
+                      published: "2024-01-01T00:00:00Z",
+                    },
+                    follower: {
+                      id: 42,
+                      user_name: "alice",
+                      actor_id: "https://piefed.social/u/alice",
+                      banned: false,
+                      bot: false,
+                      deleted: false,
+                      instance_id: 1,
+                      local: true,
+                    },
+                  },
+                ],
+              },
+            }),
+        } as Response;
+      }
+      throw new Error(`Unexpected PieFed URL: ${url}`);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const loginRes = await loginToInstance({
+      instanceHost: "piefed.social",
+      usernameOrEmail: "alice@piefed.social",
+      password: "secret",
+      platform: "piefed",
+    });
+
+    expect(loginRes.jwt).toBe("pf-jwt-live");
+    expect(loginRes.user.platform).toBe("piefed");
+    expect(loginRes.user.fullHandle).toBe("alice@piefed.social");
+    expect(loginRes.subscribedCommunities[0].slug).toBe("piefed_meta~piefed.social");
+
+    const targets = resolveLoginTargets({
+      rawIdentifier: "alice",
+      platform: "piefed",
+    });
+    expect(targets).toEqual({
+      ok: true,
+      loginIdentifier: "alice",
+      candidateHosts: ["piefed.social"],
+      platform: "piefed",
+    });
+
+    vi.unstubAllGlobals();
+  });
+
+  it("supports PieFed votes, comments, follows, settings, and image uploads via /api/alpha/*", async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === "https://piefed.social/api/alpha/post/like") {
+        expect(JSON.parse(String(init?.body))).toEqual({ post_id: 50, score: 1 });
+        return {
+          ok: true,
+          status: 200,
+          headers: new Headers(),
+          text: async () =>
+            JSON.stringify({
+              post_view: {
+                post: { id: 50 },
+                counts: { score: 99 },
+                my_vote: 1,
+              },
+            }),
+        } as Response;
+      }
+      if (url === "https://piefed.social/api/alpha/comment" && init?.method === "POST") {
+        expect(JSON.parse(String(init?.body))).toEqual({
+          post_id: 50,
+          body: "Hello PieFed",
+        });
+        return {
+          ok: true,
+          status: 200,
+          headers: new Headers(),
+          text: async () =>
+            JSON.stringify({
+              comment_view: {
+                comment: {
+                  id: 901,
+                  user_id: 42,
+                  post_id: 50,
+                  body: "Hello PieFed",
+                  path: "0.901",
+                  ap_id: "https://piefed.social/comment/901",
+                  local: true,
+                  deleted: false,
+                  removed: false,
+                  language_id: 1,
+                  published: "2026-12-17T12:00:00Z",
+                },
+                creator: {
+                  id: 42,
+                  user_name: "alice",
+                  actor_id: "https://piefed.social/u/alice",
+                  banned: false,
+                  bot: false,
+                  deleted: false,
+                  instance_id: 1,
+                  local: true,
+                },
+                community: {
+                  id: 127,
+                  name: "piefed_meta",
+                  title: "PieFed Meta",
+                  actor_id: "https://piefed.social/c/piefed_meta",
+                  nsfw: false,
+                  local: true,
+                  deleted: false,
+                  hidden: false,
+                  removed: false,
+                  restricted_to_mods: false,
+                  published: "2024-01-01T00:00:00Z",
+                },
+                counts: {
+                  comment_id: 901,
+                  child_count: 0,
+                  score: 1,
+                  upvotes: 1,
+                  downvotes: 0,
+                  published: "2026-12-17T12:00:00Z",
+                },
+                my_vote: 1,
+                saved: false,
+                subscribed: "NotSubscribed",
+                creator_is_admin: false,
+                creator_is_moderator: false,
+                creator_banned_from_community: false,
+                creator_blocked: false,
+              },
+            }),
+        } as Response;
+      }
+      if (url.startsWith("https://piefed.social/api/alpha/community?name=")) {
+        return {
+          ok: true,
+          status: 200,
+          headers: new Headers(),
+          text: async () =>
+            JSON.stringify({
+              community_view: {
+                community: {
+                  id: 127,
+                  name: "piefed_meta",
+                  title: "PieFed Meta",
+                  actor_id: "https://piefed.social/c/piefed_meta",
+                  ap_domain: "piefed.social",
+                  nsfw: false,
+                  local: true,
+                  deleted: false,
+                  hidden: false,
+                  removed: false,
+                  restricted_to_mods: false,
+                  published: "2024-01-01T00:00:00Z",
+                },
+              },
+            }),
+        } as Response;
+      }
+      if (url === "https://piefed.social/api/alpha/community/follow") {
+        expect(JSON.parse(String(init?.body))).toEqual({
+          community_id: 127,
+          follow: true,
+        });
+        return {
+          ok: true,
+          status: 200,
+          headers: new Headers(),
+          text: async () =>
+            JSON.stringify({
+              community_view: {
+                community: {
+                  id: 127,
+                  name: "piefed_meta",
+                  title: "PieFed Meta",
+                  actor_id: "https://piefed.social/c/piefed_meta",
+                  ap_domain: "piefed.social",
+                  nsfw: false,
+                  local: true,
+                  deleted: false,
+                  hidden: false,
+                  removed: false,
+                  restricted_to_mods: false,
+                  published: "2024-01-01T00:00:00Z",
+                },
+              },
+            }),
+        } as Response;
+      }
+      if (url === "https://piefed.social/api/alpha/user/save_user_settings") {
+        expect(init?.method).toBe("PUT");
+        return {
+          ok: true,
+          status: 200,
+          headers: new Headers(),
+          text: async () => JSON.stringify({ my_user: {} }),
+        } as Response;
+      }
+      if (url === "https://piefed.social/api/alpha/site") {
+        return {
+          ok: true,
+          status: 200,
+          headers: new Headers(),
+          text: async () =>
+            JSON.stringify({
+              version: "1.0",
+              admins: [],
+              site: { actor_id: "https://piefed.social", name: "PieFed Social" },
+              my_user: {
+                local_user_view: {
+                  person: {
+                    id: 42,
+                    user_name: "alice",
+                    actor_id: "https://piefed.social/u/alice",
+                    banned: false,
+                    bot: false,
+                    deleted: false,
+                    instance_id: 1,
+                    local: true,
+                  },
+                  local_user: { show_nsfw: true, show_nsfl: false },
+                  counts: { person_id: 42, post_count: 0, comment_count: 0 },
+                },
+                follows: [],
+              },
+            }),
+        } as Response;
+      }
+      if (url === "https://piefed.social/api/alpha/upload/image") {
+        return {
+          ok: true,
+          status: 200,
+          headers: new Headers(),
+          json: async () => ({
+            url: "https://media.piefed.social/uploaded.png",
+          }),
+        } as Response;
+      }
+      throw new Error(`Unexpected URL: ${url}`);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const vote = await voteOnInstance({
+      instanceHost: "piefed.social",
+      jwt: "pf-jwt-2",
+      kind: "post",
+      id: 50,
+      score: 1,
+      platform: "piefed",
+    });
+    expect(vote).toEqual({ id: 50, score: 99, myVote: 1 });
+
+    const comment = await createCommentOnInstance({
+      instanceHost: "piefed.social",
+      jwt: "pf-jwt-2",
+      postId: 50,
+      content: "Hello PieFed",
+      platform: "piefed",
+    });
+    expect(comment.id).toBe(901);
+    expect(comment.content).toBe("Hello PieFed");
+
+    const followed = await followCommunityOnInstance({
+      instanceHost: "piefed.social",
+      jwt: "pf-jwt-2",
+      lemmyName: "piefed_meta",
+      follow: true,
+      platform: "piefed",
+    });
+    expect(followed.slug).toBe("piefed_meta~piefed.social");
+
+    const updatedSettings = await updateUserNsfwSettings({
+      instanceHost: "piefed.social",
+      jwt: "pf-jwt-2",
+      showNsfw: true,
+      platform: "piefed",
+    });
+    expect(updatedSettings.user.showNsfw).toBe(true);
+
+    const uploadRes = await uploadImageToInstance({
+      instanceHost: "piefed.social",
+      jwt: "pf-jwt-2",
+      file: new Blob(["img"], { type: "image/png" }),
+      filename: "shot.png",
+      platform: "piefed",
+    });
+    expect(uploadRes.url).toBe("https://media.piefed.social/uploaded.png");
+
+    vi.unstubAllGlobals();
+  });
+
+  it("lets Lemmy users search piefed.social directly and view unfederated PieFed posts via ?host=", async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.startsWith("https://piefed.social/api/alpha/community/list")) {
+        return {
+          ok: true,
+          status: 200,
+          headers: new Headers(),
+          text: async () =>
+            JSON.stringify({
+              communities: [
+                {
+                  community: {
+                    id: 127,
+                    name: "piefed_meta",
+                    title: "PieFed Meta",
+                    actor_id: "https://piefed.social/c/piefed_meta",
+                    ap_domain: "piefed.social",
+                    nsfw: false,
+                    local: true,
+                    deleted: false,
+                    hidden: false,
+                    removed: false,
+                    restricted_to_mods: false,
+                    published: "2024-01-01T00:00:00Z",
+                  },
+                  counts: {
+                    id: 127,
+                    post_count: 500,
+                    post_reply_count: 1000,
+                    subscriptions_count: 900,
+                    total_subscriptions_count: 900,
+                    active_weekly: 80,
+                    published: "2024-01-01T00:00:00Z",
+                  },
+                  subscribed: "NotSubscribed",
+                },
+              ],
+            }),
+        } as Response;
+      }
+      if (url.startsWith("https://piefed.social/api/alpha/post/list")) {
+        return {
+          ok: true,
+          status: 200,
+          headers: new Headers(),
+          text: async () =>
+            JSON.stringify({
+              posts: [
+                {
+                  post: {
+                    id: 888,
+                    user_id: 1,
+                    community_id: 127,
+                    title: "Live from PieFed Social",
+                    ap_id: "https://piefed.social/post/888",
+                    local: true,
+                    deleted: false,
+                    removed: false,
+                    locked: false,
+                    nsfw: false,
+                    sticky: false,
+                    language_id: 1,
+                    published: "2026-12-17T12:00:00Z",
+                  },
+                  creator: {
+                    id: 1,
+                    user_name: "rimu",
+                    actor_id: "https://piefed.social/u/rimu",
+                    banned: false,
+                    bot: false,
+                    deleted: false,
+                    instance_id: 1,
+                    local: true,
+                  },
+                  community: {
+                    id: 127,
+                    name: "piefed_meta",
+                    title: "PieFed Meta",
+                    actor_id: "https://piefed.social/c/piefed_meta",
+                    ap_domain: "piefed.social",
+                    nsfw: false,
+                    local: true,
+                    deleted: false,
+                    hidden: false,
+                    removed: false,
+                    restricted_to_mods: false,
+                    published: "2024-01-01T00:00:00Z",
+                  },
+                  counts: {
+                    post_id: 888,
+                    comments: 2,
+                    score: 18,
+                    upvotes: 18,
+                    downvotes: 0,
+                    published: "2026-12-17T12:00:00Z",
+                    newest_comment_time: "2026-12-17T12:00:00Z",
+                    cross_posts: 0,
+                  },
+                  saved: false,
+                  read: false,
+                  hidden: false,
+                  subscribed: "NotSubscribed",
+                  banned_from_community: false,
+                  creator_banned_from_community: false,
+                  creator_is_admin: true,
+                  creator_is_moderator: false,
+                  unread_comments: 0,
+                },
+              ],
+            }),
+        } as Response;
+      }
+      if (url.startsWith("https://lemmy.zip/api/v3/resolve_object")) {
+        return { ok: false, status: 404, json: async () => ({}) } as Response;
+      }
+      if (url === "https://piefed.social/api/alpha/post?id=888") {
+        return {
+          ok: true,
+          status: 200,
+          headers: new Headers(),
+          text: async () =>
+            JSON.stringify({
+              post_view: {
+                post: {
+                  id: 888,
+                  user_id: 1,
+                  community_id: 127,
+                  title: "Live from PieFed Social",
+                  ap_id: "https://piefed.social/post/888",
+                  local: true,
+                  deleted: false,
+                  removed: false,
+                  locked: false,
+                  nsfw: false,
+                  sticky: false,
+                  language_id: 1,
+                  published: "2026-12-17T12:00:00Z",
+                },
+                creator: {
+                  id: 1,
+                  user_name: "rimu",
+                  actor_id: "https://piefed.social/u/rimu",
+                  banned: false,
+                  bot: false,
+                  deleted: false,
+                  instance_id: 1,
+                  local: true,
+                },
+                community: {
+                  id: 127,
+                  name: "piefed_meta",
+                  title: "PieFed Meta",
+                  actor_id: "https://piefed.social/c/piefed_meta",
+                  ap_domain: "piefed.social",
+                  nsfw: false,
+                  local: true,
+                  deleted: false,
+                  hidden: false,
+                  removed: false,
+                  restricted_to_mods: false,
+                  published: "2024-01-01T00:00:00Z",
+                },
+                counts: {
+                  post_id: 888,
+                  comments: 0,
+                  score: 18,
+                  upvotes: 18,
+                  downvotes: 0,
+                  published: "2026-12-17T12:00:00Z",
+                  newest_comment_time: "2026-12-17T12:00:00Z",
+                  cross_posts: 0,
+                },
+                saved: false,
+                read: false,
+                hidden: false,
+                subscribed: "NotSubscribed",
+                banned_from_community: false,
+                creator_banned_from_community: false,
+                creator_is_admin: true,
+                creator_is_moderator: false,
+                unread_comments: 0,
+              },
+            }),
+        } as Response;
+      }
+      if (url.startsWith("https://piefed.social/api/alpha/post/replies?post_id=888")) {
+        return {
+          ok: true,
+          status: 200,
+          headers: new Headers(),
+          text: async () => JSON.stringify({ comments: [] }),
+        } as Response;
+      }
+      if (url.includes("lemmy.zip/api/v3/search")) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ communities: [], posts: [] }),
+        } as Response;
+      }
+      throw new Error(`Unexpected URL: ${url}`);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const searchRes = await searchAll({
+      query: "piefed.social",
+      mode: "all",
+      auth: { jwt: "lemmy-jwt", instanceHost: "lemmy.zip", platform: "lemmy" },
+    });
+    expect(searchRes.communities[0].slug).toBe("piefed_meta~piefed.social");
+    expect(searchRes.posts[0].sourceHost).toBe("piefed.social");
+    expect(searchRes.posts[0].title).toBe("Live from PieFed Social");
+
+    const detail = await getPostDetail({
+      postId: 888,
+      host: "piefed.social",
+      apId: "https://piefed.social/post/888",
+      auth: { jwt: "lemmy-jwt", instanceHost: "lemmy.zip", platform: "lemmy" },
+    });
+    expect(detail.post.title).toBe("Live from PieFed Social");
+    expect(detail.community.slug).toBe("piefed_meta~piefed.social");
+
+    const req = new Request(
+      "https://citrusfeed.example.com/api/lemmy/post?id=888&host=piefed.social&ap=https%3A%2F%2Fpiefed.social%2Fpost%2F888"
+    );
+    const workerRes = await handleLemmyApiRequest(req, new URL(req.url));
+    expect(workerRes?.status).toBe(200);
+    const workerJson = (await workerRes?.json()) as { post: { title: string } };
+    expect(workerJson.post.title).toBe("Live from PieFed Social");
+
+    vi.unstubAllGlobals();
+  });
+
+  it("filters dormant PieFed communities and dynamically discovers custom PieFed domains in searchAll", async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === "https://customforum.org/api/alpha/site") {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            version: "1.0",
+            site: { actor_id: "https://customforum.org", name: "Custom Forum" },
+          }),
+        } as Response;
+      }
+      if (url === "https://customforum.org/api/v3/site") {
+        return { ok: false, status: 404, json: async () => ({}) } as Response;
+      }
+      if (url.startsWith("https://customforum.org/api/alpha/community/list")) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () =>
+            JSON.stringify({
+              communities: [
+                {
+                  community: {
+                    id: 1,
+                    name: "active_hub",
+                    title: "Active Hub",
+                    actor_id: "https://customforum.org/c/active_hub",
+                    ap_domain: "customforum.org",
+                    nsfw: false,
+                    local: true,
+                    deleted: false,
+                    hidden: false,
+                    removed: false,
+                    restricted_to_mods: false,
+                    published: "2024-01-01T00:00:00Z",
+                  },
+                  counts: {
+                    id: 1,
+                    post_count: 240,
+                    post_reply_count: 500,
+                    subscriptions_count: 18,
+                    total_subscriptions_count: 620,
+                    active_weekly: 45,
+                    active_monthly: 120,
+                    active_6monthly: 300,
+                    published: "2024-01-01T00:00:00Z",
+                  },
+                  subscribed: "NotSubscribed",
+                },
+                {
+                  community: {
+                    id: 2,
+                    name: "dead_room",
+                    title: "Dead Room",
+                    actor_id: "https://customforum.org/c/dead_room",
+                    ap_domain: "customforum.org",
+                    nsfw: false,
+                    local: true,
+                    deleted: false,
+                    hidden: false,
+                    removed: false,
+                    restricted_to_mods: false,
+                    published: "2024-01-01T00:00:00Z",
+                  },
+                  counts: {
+                    id: 2,
+                    post_count: 1,
+                    post_reply_count: 0,
+                    subscriptions_count: 50,
+                    total_subscriptions_count: 50,
+                    active_weekly: 0,
+                    active_monthly: 0,
+                    active_6monthly: 1,
+                    published: "2024-01-01T00:00:00Z",
+                  },
+                  subscribed: "NotSubscribed",
+                },
+              ],
+            }),
+        } as Response;
+      }
+      if (url.startsWith("https://customforum.org/api/alpha/post/list")) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify({ posts: [] }),
+        } as Response;
+      }
+      throw new Error(`Unexpected URL: ${url}`);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const res = await searchAll({ query: "customforum.org", mode: "all" });
+    expect(res.communities).toHaveLength(1);
+    expect(res.communities[0].slug).toBe("active_hub~customforum.org");
+    expect(res.communities[0].subscribers).toBe(620);
+
+    vi.unstubAllGlobals();
+  });
+
+  it("filters 0-1 active/mo dormant communities and prefers active PieFed clones when searching history", async () => {
+    const lemmyComm = (
+      id: number,
+      name: string,
+      host: string,
+      subscribers: number,
+      posts: number,
+      activeMonth: number
+    ) => ({
+      community: {
+        id,
+        name,
+        title: name,
+        nsfw: false,
+        removed: false,
+        deleted: false,
+        actor_id: `https://${host}/c/${name}`,
+      },
+      counts: {
+        community_id: id,
+        subscribers,
+        posts,
+        comments: 10,
+        users_active_week: activeMonth > 1 ? 10 : activeMonth,
+        users_active_month: activeMonth,
+        users_active_half_year: Math.max(activeMonth, 5),
+      },
+    });
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("sort=TopAll")) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            communities: [
+              lemmyComm(1, "historyporn", "lemmy.world", 7670, 1383, 1),
+              lemmyComm(2, "history", "lemmy.world", 7530, 733, 321),
+              lemmyComm(3, "historyruins", "lemmy.world", 2455, 426, 3),
+              lemmyComm(4, "historyruins", "piefed.social", 1182, 729, 670),
+            ],
+          }),
+        } as Response;
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ communities: [] }),
+      } as Response;
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const res = await searchAll({ query: "history", mode: "communities" });
+    expect(res.communities.map((c) => c.slug)).toEqual([
+      "history",
+      "historyruins~piefed.social",
+    ]);
 
     vi.unstubAllGlobals();
   });

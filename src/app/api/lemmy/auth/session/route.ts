@@ -4,12 +4,14 @@ import {
   encryptPendingSelection,
   setSessionCookie,
 } from "@/lib/auth/session";
+import type { FediversePlatform } from "@/lib/fediverse/platform";
 import { fetchAuthenticatedUserSite } from "@/lib/lemmy/auth-api";
 import { normalizeCustomHost } from "@/lib/lemmy/auth-shared";
 
 interface SessionAccountInput {
   instanceHost?: string;
   jwt?: string;
+  platform?: FediversePlatform;
 }
 
 export async function POST(request: NextRequest) {
@@ -26,7 +28,10 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const deduped = new Map<string, string>();
+    const deduped = new Map<
+      string,
+      { jwt: string; platform?: FediversePlatform }
+    >();
     for (const item of rawAccounts) {
       const host = normalizeCustomHost(item.instanceHost);
       const jwt = item.jwt?.trim() ?? "";
@@ -37,14 +42,24 @@ export async function POST(request: NextRequest) {
         );
       }
       if (!deduped.has(host)) {
-        deduped.set(host, jwt);
+        deduped.set(host, {
+          jwt,
+          platform:
+            item.platform === "piefed" || item.platform === "lemmy"
+              ? item.platform
+              : undefined,
+        });
       }
     }
 
     const verified = await Promise.allSettled(
-      Array.from(deduped.entries()).map(async ([host, jwt]) => {
-        const siteData = await fetchAuthenticatedUserSite(host, jwt);
-        return { host, jwt, ...siteData };
+      Array.from(deduped.entries()).map(async ([host, entry]) => {
+        const siteData = await fetchAuthenticatedUserSite(
+          host,
+          entry.jwt,
+          entry.platform
+        );
+        return { host, jwt: entry.jwt, ...siteData };
       })
     );
 
@@ -72,6 +87,7 @@ export async function POST(request: NextRequest) {
         userId: winner.user.id,
         avatar: winner.user.avatar,
         showNsfw: Boolean(winner.user.showNsfw),
+        platform: winner.user.platform,
       });
 
       return NextResponse.json({
@@ -91,6 +107,7 @@ export async function POST(request: NextRequest) {
             userId: s.user.id,
             avatar: s.user.avatar,
             showNsfw: Boolean(s.user.showNsfw),
+            platform: s.user.platform,
           }),
           user: s.user,
           subscribedCount: s.subscribedCommunities.length,
